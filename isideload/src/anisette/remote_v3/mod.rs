@@ -27,7 +27,7 @@ use crate::util::plist::PlistDataExtract;
 use crate::util::storage::{SideloadingStorage, new_storage};
 
 pub const DEFAULT_ANISETTE_V3_URL: &str = "https://ani.iloader.app";
-pub const ANISETTE_STATE_KEY: &str = "anisette_state";
+pub const ANISETTE_STATE_KEY: &str = "ani_state"; // TODO: Incorporate hash of client info
 
 pub struct RemoteV3AnisetteProvider {
     pub state: Option<AnisetteState>,
@@ -58,7 +58,12 @@ impl RemoteV3AnisetteProvider {
             serial_number,
             client: Self::build_reqwest_client(None)?,
             websocket_proxy: None,
-            client_info_override: None,
+            client_info_override: Some(AnisetteClientInfo {
+                    client_info:
+                        "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+                            .to_string(),
+                    user_agent: "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0".to_string(),
+                }),
         })
     }
 
@@ -104,11 +109,15 @@ impl RemoteV3AnisetteProvider {
         self
     }
 
+    /// Set the serial number of the fake Mac. This doesn't affect much but it does show up in the user's apple id settings.
     pub fn set_serial_number(mut self, serial_number: String) -> RemoteV3AnisetteProvider {
         self.serial_number = serial_number;
         self
     }
 
+    /// Provide a custom client info string to use for anisette requests.
+    /// If you supply None, the client info from the anisette server will be used instead.
+    /// The client info is hardcoded by default because the current anisette server's client info is outdated.
     pub fn set_client_info_override(
         mut self,
         client_info_override: Option<AnisetteClientInfo>,
