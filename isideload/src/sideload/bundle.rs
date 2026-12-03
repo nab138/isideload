@@ -61,7 +61,7 @@ impl Bundle {
                     .filter_map(|entry| entry.ok())
                     .filter(|entry| {
                         entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false)
-                            && isideload_vfs::fs::metadata(&entry.path().join("Info.plist"))
+                            && isideload_vfs::fs::metadata(entry.path().join("Info.plist"))
                                 .is_ok()
                     })
                     .filter_map(|entry| Bundle::new(entry.path()).ok()),
@@ -78,7 +78,7 @@ impl Bundle {
                 .filter_map(|entry| entry.ok())
                 .filter(|entry| {
                     entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false)
-                        && isideload_vfs::fs::metadata(&entry.path().join("Info.plist")).is_ok()
+                        && isideload_vfs::fs::metadata(entry.path().join("Info.plist")).is_ok()
                 })
                 .filter_map(|entry| Bundle::new(entry.path()).ok())
                 .collect()
@@ -99,18 +99,16 @@ impl Bundle {
     }
 
     pub fn set_bundle_identifier(&mut self, id: &str) {
-        let old_id = self.bundle_identifier().and_then(|s| Some(s.to_string()));
+        let old_id = self.bundle_identifier().map(|s| s.to_string());
         if let Some(Value::Array(bg_tasks)) =
             self.app_info.get_mut("BGTaskSchedulerPermittedIdentifiers")
         {
             for task in bg_tasks.iter_mut() {
-                if let Value::String(task_id) = task {
-                    if let Some(old_bundle_id) = &old_id {
-                        if task_id.contains(old_bundle_id) {
+                if let Value::String(task_id) = task
+                    && let Some(old_bundle_id) = &old_id
+                        && task_id.contains(old_bundle_id) {
                             *task_id = task_id.replace(old_bundle_id, id);
                         }
-                    }
-                }
             }
         }
 

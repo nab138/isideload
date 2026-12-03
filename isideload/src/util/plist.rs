@@ -21,7 +21,7 @@ impl SensitivePlistAttachment {
                     "Failed to parse plist text for sensitive attachment, returning empty plist: {:?}",
                     e
                 );
-                return SensitivePlistAttachment::new(Dictionary::new());
+                SensitivePlistAttachment::new(Dictionary::new())
             }
             Ok(d) => SensitivePlistAttachment::new(d),
         }

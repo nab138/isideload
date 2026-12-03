@@ -89,11 +89,9 @@ impl Application {
                 if isideload_vfs::fs::metadata(&temp_path).is_ok() && temp_path.is_dir() {
                     let entries = isideload_vfs::fs::read_dir(&temp_path)
                         .context("Failed to read temporary directory for error reporting")?;
-                    for entry in entries {
-                        if let Ok(entry) = entry {
-                            contents
-                                .push_str(&format!("{}\n", entry.file_name().to_string_lossy()));
-                        }
+                    for entry in entries.flatten() {
+                        contents
+                            .push_str(&format!("{}\n", entry.file_name().to_string_lossy()));
                     }
                 }
                 bail!(SideloadError::InvalidBundle(format!(
@@ -352,7 +350,7 @@ impl Application {
                 sealed_box.extend_from_slice(&ciphertext);
 
                 let mut file =
-                    isideload_vfs::fs::File::create(&self.bundle.bundle_dir.join(ALT_PAIRING_FILE))
+                    isideload_vfs::fs::File::create(self.bundle.bundle_dir.join(ALT_PAIRING_FILE))
                         .context(format!("Failed to create {}", ALT_PAIRING_FILE))?;
                 file.write_all(&sealed_box)
                     .context(format!("Failed to write {}", ALT_PAIRING_FILE))?;

@@ -107,7 +107,7 @@ async fn main() {
 
     let account = AppleAccount::builder(apple_id)
         .anisette_provider(
-            RemoteV3AnisetteProvider::default()
+            RemoteV3AnisetteProvider::default_provider()
                 .unwrap()
                 .set_serial_number("2".to_string()),
         )

@@ -86,7 +86,7 @@ impl RemoteV3AnisetteProvider {
         }
     }
 
-    pub fn default() -> Result<Self, Report> {
+    pub fn default_provider() -> Result<Self, Report> {
         Self::new(
             DEFAULT_ANISETTE_V3_URL,
             Box::new(new_storage()),
@@ -300,7 +300,7 @@ impl RemoteV3AnisetteProvider {
         // .context("Failed to connect to provisioning socket")?
         // .context("Failed to connect to provisioning socket")?;
 
-        let mut ws = AppWebSocket::connect(&websocket_url, proxy_url.as_deref())
+        let mut ws = AppWebSocket::connect(&websocket_url, proxy_url)
             .await
             .context("Failed to connect to provisioning socket")?;
 
@@ -324,8 +324,7 @@ impl RemoteV3AnisetteProvider {
                         serde_json::json!({
                             "identifier": BASE64_STANDARD.encode(state.keychain_identifier),
                         })
-                        .to_string()
-                        .into(),
+                        .to_string(),
                     )
                     .await
                     .context("Failed to send identifier")?;
@@ -354,8 +353,7 @@ impl RemoteV3AnisetteProvider {
                         serde_json::json!({
                             "spim": spim,
                         })
-                        .to_string()
-                        .into(),
+                        .to_string(),
                     )
                     .await
                     .context("Failed to send start provisioning data")?;
@@ -387,8 +385,7 @@ impl RemoteV3AnisetteProvider {
                                 .get_str("tk")
                                 .context("End provisioning response missing tk")?,
                         })
-                        .to_string()
-                        .into(),
+                        .to_string(),
                     )
                     .await
                     .context("Failed to send start provisioning data")?;

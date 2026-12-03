@@ -20,7 +20,7 @@ pub async fn sign<F, Fut>(
     app: &mut Application,
     cert_identity: &CertificateIdentity,
     main_provisioning_profile: &Profile,
-    all_profiles: &mut Vec<(String, Profile, Dictionary)>,
+    all_profiles: &mut [(String, Profile, Dictionary)],
     special: &Option<SpecialApp>,
     team: &DeveloperTeam,
     progress_callback: Option<F>,

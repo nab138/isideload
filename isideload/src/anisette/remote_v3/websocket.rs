@@ -19,14 +19,8 @@ pub struct AppWebSocket {
 
 impl AppWebSocket {
     pub async fn connect(url: &str, proxy_url: Option<&str>) -> Result<Self, Report> {
-        let target_url = if proxy_url.is_some() {
-            let proxied = format!(
-                "{}{}",
-                proxy_url.unwrap(),
-                urlencoding::encode(url)
-            )
-            .replace("https://", "wss://");
-            proxied
+        let target_url = if let Some(proxy_url) = proxy_url {
+            format!("{}{}", proxy_url, urlencoding::encode(url)).replace("https://", "wss://")
         } else {
             url.to_string()
         };

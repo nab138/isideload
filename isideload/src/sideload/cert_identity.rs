@@ -165,7 +165,7 @@ impl CertificateIdentity {
 
         for certificate_der in certificate_chain_der {
             let certificate = Certificate::from_der(certificate_der.as_ref())
-                .context(format!("failed to decode chain certificate"))?;
+                .context("failed to decode chain certificate".to_string())?;
             if !certificate_candidates.contains(&certificate) {
                 certificate_candidates.push(certificate);
             }

@@ -29,7 +29,7 @@ pub trait SideloadingStorage: Send + Sync {
 pub fn new_storage() -> impl SideloadingStorage {
     #[cfg(feature = "keyring-storage")]
     {
-        return crate::util::keyring_storage::KeyringStorage::default();
+        crate::util::keyring_storage::KeyringStorage::default()
     }
     #[cfg(all(feature = "fs-storage", not(feature = "keyring-storage")))]
     {

@@ -429,8 +429,10 @@ impl AppleAccount {
         if let Err(ref report) = res {
             for cause in report.iter_reports() {
                 if let Some(err) = cause.downcast_current_context::<SideloadError>() {
-                    match err {
-                        &SideloadError::AuthWithMessage(code, ref message) => match code {
+                    #[allow(clippy::collapsible_match)]
+                    if let &SideloadError::AuthWithMessage(code, ref message) = err {
+                        #[allow(clippy::single_match)] // may add more cases in the future
+                        match code {
                             // Incorrect Verification Code, let the user try again
                             -21669 => {
                                 warn!("{} - {}", code, message);
@@ -439,8 +441,7 @@ impl AppleAccount {
                                 return Ok(LoginState::NeedsDevice2FAVerification);
                             }
                             _ => {}
-                        },
-                        _ => {}
+                        }
                     }
                 }
             }
@@ -1026,7 +1027,7 @@ impl AppleAccount {
         &mut self,
         gs_service_url: &str,
         cpd: &Dictionary,
-        a_pub: &Vec<u8>,
+        a_pub: &[u8],
     ) -> Result<Dictionary, Report> {
         debug!("Sending initial login request");
         let req1 = plist!(dict {
@@ -1034,7 +1035,7 @@ impl AppleAccount {
                 "Version": "1.0.1"
             },
             "Request": {
-                "A2k": a_pub.clone(), // A2k = client public ephemeral
+                "A2k": a_pub, // A2k = client public ephemeral
                 "cpd": cpd.clone(), // cpd = client provided data
                 "o": "init", // o = operation
                 "ps": [ // ps = protocols supported
@@ -1143,14 +1144,9 @@ fn censor_email(email: &str) -> String {
     if let Some(at_pos) = email.find('@') {
         let (local, domain) = email.split_at(at_pos);
         if local.len() <= 2 {
-            format!("{}***{}", &local[0..1], &domain)
+            format!("{}***{}", &local[0..1], domain)
         } else {
-            format!(
-                "{}***{}{}",
-                &local[0..1],
-                &local[local.len() - 1..],
-                &domain
-            )
+            format!("{}***{}{}", &local[0..1], &local[local.len() - 1..], domain)
         }
     } else {
         "***".to_string()

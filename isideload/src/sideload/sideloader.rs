@@ -44,6 +44,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
     /// Construct a new `Sideloader` instance with the provided configuration
     ///
     /// See [`crate::sideload::SideloaderBuilder`] for more details and a more convenient way to construct a `Sideloader`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         dev_session: DeveloperSession,
         apple_email: String,
