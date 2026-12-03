@@ -118,6 +118,19 @@ struct SmsSecurityCode {
 
 /// Extracts the resync SIM (base64 `X-Apple-I-MD-DATA`) from a GSA response that
 /// demands an anisette resync (`Status.hsc == 434`); `None` otherwise.
+/// GSA 2FA pages report failures as HTTP 200 HTML with an embedded
+/// `service_errors` JSON block. Pull out the first error, if any.
+fn gsa_service_error(body: &str) -> Option<String> {
+    let start = body.find("id=\"service_errors\"")?;
+    let json_start = start + body[start..].find('>')? + 1;
+    let json_end = json_start + body[json_start..].find("</script>")?;
+    let v: serde_json::Value = serde_json::from_str(body[json_start..json_end].trim()).ok()?;
+    let e = v.get("serviceErrors")?.get(0)?;
+    let title = e.get("title").and_then(|t| t.as_str()).unwrap_or("");
+    let message = e.get("message").and_then(|m| m.as_str()).unwrap_or("");
+    Some(format!("{title}: {message}"))
+}
+
 fn resync_sim(resp: &plist::Dictionary) -> Option<String> {
     use base64::prelude::*;
     let status = resp.get("Status")?.as_dictionary()?;
@@ -383,14 +396,22 @@ impl AppleAccount {
             .grandslam_client
             .get_url("trustedDeviceSecondaryAuth")?;
 
-        self.grandslam_client
+        let res = self
+            .grandslam_client
             .get(&request_code_url)?
             .headers(self.build_2fa_headers(&anisette_data).await?)
             .send()
             .await
             .context("Failed to request trusted device 2fa")?
             .error_for_status()
-            .context("Trusted device 2FA request failed")?;
+            .context("Trusted device 2FA request failed")?
+            .text()
+            .await
+            .context("Failed to read trusted device 2FA response")?;
+
+        if let Some(err) = gsa_service_error(&res) {
+            bail!("Apple refused trusted device 2FA: {}", err);
+        }
 
         info!("Trusted device 2FA request sent");
 

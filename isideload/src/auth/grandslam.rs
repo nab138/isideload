@@ -19,6 +19,16 @@ use crate::{SideloadError, anisette::AnisetteClientInfo, util::plist::PlistDataE
 
 const URL_BAG: &str = "https://gsa.apple.com/grandslam/GsService2/lookup";
 
+// Anisette servers hand out a macOS 10.12 identity. Apple now refuses Apple IDs
+// on anything older than macOS 13.1 / iOS 16.2: the login falls back to
+// au=secondaryAuth (SMS), /auth and /auth/verify/phone return a bare 403, and
+// /auth/verify/trusteddevice returns 200 with a "Can't Use Your Apple ID on This
+// Device" page and never pushes to trusted devices. Present a current macOS.
+// Note: GsService2 returns 503 if the OS is written "macOS;..." here.
+const CLIENT_INFO: &str =
+    "<MacBookPro18,3> <Mac OS X;14.6;23G80> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
+const USER_AGENT: &str = "akd/1.0 CFNetwork/1498.700.2 Darwin/23.6.0";
+
 pub struct GrandSlam {
     pub client: reqwest_middleware::ClientWithMiddleware,
     pub client_info: AnisetteClientInfo,
@@ -209,14 +219,9 @@ impl GrandSlam {
             headers.insert("Content-Type", HeaderValue::from_static("application/json"));
             headers.insert("Accept", HeaderValue::from_static("application/json"));
         }
-        headers.insert(
-            "X-Mme-Client-Info",
-            HeaderValue::from_str(&client_info.client_info)?,
-        );
-        headers.insert(
-            "User-Agent",
-            HeaderValue::from_str(&client_info.user_agent)?,
-        );
+        let _ = client_info;
+        headers.insert("X-Mme-Client-Info", HeaderValue::from_static(CLIENT_INFO));
+        headers.insert("User-Agent", HeaderValue::from_static(USER_AGENT));
         headers.insert(
             "X-Xcode-Version",
             HeaderValue::from_static("27.0 (27A5218g)"),
