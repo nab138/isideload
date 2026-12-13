@@ -120,6 +120,8 @@ pub trait AnisetteProvider {
     async fn get_client_info(&self) -> Result<AnisetteClientInfo, Report>;
 
     async fn provision(&mut self, gs: &Arc<GrandSlam>, force_recheck: bool) -> Result<(), Report>;
+
+    fn reset_anisette_state(&self) -> Result<bool, Report>;
 }
 
 #[derive(Clone)]
@@ -198,5 +200,9 @@ impl AnisetteDataGenerator {
         let arc_data = Arc::new(data);
         self.data = Some(arc_data.clone());
         Ok(arc_data)
+    }
+
+    pub fn get_provider(&self) -> Arc<RwLock<dyn AnisetteProvider + Send + Sync>> {
+        self.provider.clone()
     }
 }
