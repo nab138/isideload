@@ -50,4 +50,14 @@ impl SideloadingStorage for FsStorage {
             Err(e) => Err(e),
         }
     }
+
+    fn delete(&self, key: &str) -> Result<bool, Report> {
+        let path = self.path.join(key);
+        if isideload_vfs::fs::metadata(&path).is_ok() {
+            isideload_vfs::fs::remove_file(&path)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
 }

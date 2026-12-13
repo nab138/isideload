@@ -125,6 +125,10 @@ impl RemoteV3AnisetteProvider {
         self.client_info_override = client_info_override;
         self
     }
+
+    pub fn reset_anisette_state(&self) -> Result<bool, Report> {
+        self.storage.delete(ANISETTE_STATE_KEY)
+    }
 }
 
 #[cfg_attr(feature = "wasm", async_trait::async_trait(?Send))]
