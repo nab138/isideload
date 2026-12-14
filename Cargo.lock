@@ -1597,7 +1597,7 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "isideload"
-version = "0.6.4"
+version = "1.0.0"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm 0.11.1",
@@ -2612,6 +2612,7 @@ dependencies = [
  "async-trait",
  "http",
  "reqwest",
+ "serde",
  "thiserror",
  "tower-service",
 ]

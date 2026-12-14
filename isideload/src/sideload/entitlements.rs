@@ -34,10 +34,10 @@ pub fn get_entitlements(
 
         if let Some(Value::Array(groups)) = entitlements.get_mut("keychain-access-groups") {
             for group in groups.iter_mut() {
-                if let Value::String(s) = group {
-                    if regex.is_match(s) {
-                        *s = format!("{}.{}", team_id, &s[11..]);
-                    }
+                if let Value::String(s) = group
+                    && regex.is_match(s)
+                {
+                    *s = format!("{}.{}", team_id, &s[11..]);
                 }
             }
         }

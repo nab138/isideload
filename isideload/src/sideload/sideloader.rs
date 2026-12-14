@@ -5,6 +5,7 @@ use crate::{
         developer_session::DeveloperSession,
         devices::DevicesApi,
         teams::{DeveloperTeam, TeamsApi},
+        v1::capabilities::CapabilitiesApi,
     },
     sideload::{
         TeamSelection,
@@ -21,11 +22,11 @@ use crate::{
     },
 };
 
-use apple_codesign_quick::BundleInputs;
+use apple_codesign_quick::{BundleInputs, macho};
 use idevice::provider::IdeviceProvider;
 use rootcause::{option_ext::OptionExt, prelude::*};
 use std::{collections::BTreeMap, path::PathBuf};
-use tracing::info;
+use tracing::{info, warn};
 
 pub struct Sideloader<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> {
     team_selection: TeamSelection,
@@ -74,8 +75,6 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
         &mut self,
         app_path: PathBuf,
         team: Option<DeveloperTeam>,
-        // this will be replaced with proper entitlement handling later
-        increased_memory_limit: bool,
         progress_callback: Option<F>,
         pairing_file: Option<&[u8]>,
         device_udid: Option<&str>,
@@ -146,6 +145,8 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             .ensure_app_group(&team, &main_app_name, &group_identifier, None)
             .await?;
 
+        let extensions = app.bundle.app_extensions();
+
         for app_id in app_ids.iter_mut() {
             app_id
                 .ensure_group_feature(&mut self.dev_session, &team)
@@ -155,10 +156,24 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
                 .assign_app_group(&team, &app_group, app_id, None)
                 .await?;
 
-            if increased_memory_limit {
-                self.dev_session
-                    .add_increased_memory_limit(&team, app_id)
-                    .await?;
+            let macho = if app_id.identifier == main_app_id.identifier {
+                app.bundle.executable()
+            } else {
+                extensions
+                    .iter()
+                    .find(|b| b.bundle_identifier() == Some(&app_id.identifier))
+                    .ok_or_report()?
+                    .executable()
+            }
+            .ok_or_report()?;
+            if let Ok(e) = macho::read_macho_entitlements(&macho) {
+                if let Some(e) = e {
+                    self.dev_session
+                        .v1_apply_capabilities_for_entitlements(&team, app_id, &e)
+                        .await?;
+                }
+            } else {
+                warn!("Failed to read entitlements from {}", app_id.identifier);
             }
         }
 
@@ -184,7 +199,6 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             .await?;
 
         let mut provisioning_profiles: BTreeMap<PathBuf, BundleInputs> = BTreeMap::new();
-
         let extensions = app.bundle.app_extensions();
 
         match extensions_behavior {
@@ -249,10 +263,6 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             }
         }
 
-        for (key, entry) in provisioning_profiles.iter() {
-            println!("{:?}: {:#?}", key, entry.entitlements);
-        }
-
         if let Some(callback) = &progress_callback {
             callback(0.2).await;
         }
@@ -300,8 +310,6 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
         &mut self,
         device_provider: &impl IdeviceProvider,
         app_path: PathBuf,
-        // this is gross but will be replaced with proper entitlement handling later
-        increased_memory_limit: bool,
         progress_callback: Option<F>,
         pairing_file: Option<&[u8]>,
     ) -> Result<Option<SpecialApp>, Report>
@@ -320,7 +328,6 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             .sign_app(
                 app_path,
                 Some(team),
-                increased_memory_limit,
                 progress_callback,
                 pairing_file,
                 Some(&device_info.udid),
