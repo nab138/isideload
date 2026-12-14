@@ -79,6 +79,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aho-corasick"
+version = "1.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "anyhow"
 version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -87,13 +96,13 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 [[package]]
 name = "apple-codesign-quick"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "519defc726db80b8a43836bbd6f69eb606a42783db799716a103436042593f0b"
+source = "git+https://tangled.org/dadoum.zone/apple-crates#6be613e69963088a6caf6c75b4df2ab972da8a8e"
 dependencies = [
  "byteorder",
  "cms 0.2.3",
  "const-oid 0.9.6",
  "der 0.7.10",
+ "macho",
  "memmap2",
  "pem-rfc7468 0.7.0",
  "plist",
@@ -1588,7 +1597,7 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "isideload"
-version = "0.6.4"
+version = "1.0.0"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm 0.11.1",
@@ -1612,6 +1621,7 @@ dependencies = [
  "plist-macro",
  "rand 0.8.8",
  "rcgen",
+ "regex",
  "reqwest",
  "reqwest-middleware",
  "ring",
@@ -1821,6 +1831,15 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "macho"
+version = "0.1.0"
+source = "git+https://tangled.org/dadoum.zone/apple-crates#6be613e69963088a6caf6c75b4df2ab972da8a8e"
+dependencies = [
+ "byteorder",
+ "thiserror",
+]
 
 [[package]]
 name = "md-5"
@@ -2513,6 +2532,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
+name = "regex-automata"
+version = "0.4.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-syntax",
+]
+
+[[package]]
+name = "regex-syntax"
+version = "0.8.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
 name = "reqwest"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2564,6 +2612,7 @@ dependencies = [
  "async-trait",
  "http",
  "reqwest",
+ "serde",
  "thiserror",
  "tower-service",
 ]
