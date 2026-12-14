@@ -1,7 +1,7 @@
 use crate::{
     dev::{
         app_groups::AppGroupsApi,
-        app_ids::{AppIdsApi, Profile},
+        app_ids::AppIdsApi,
         developer_session::DeveloperSession,
         devices::DevicesApi,
         teams::{DeveloperTeam, TeamsApi},
@@ -11,6 +11,7 @@ use crate::{
         application::{Application, SpecialApp},
         builder::{ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior},
         cert_identity::CertificateIdentity,
+        entitlements::get_entitlements,
         sign,
     },
     util::{
@@ -20,12 +21,10 @@ use crate::{
     },
 };
 
-use std::path::PathBuf;
-
-use apple_codesign_quick::ProvisioningProfile;
+use apple_codesign_quick::BundleInputs;
 use idevice::provider::IdeviceProvider;
-use plist::Dictionary;
 use rootcause::{option_ext::OptionExt, prelude::*};
+use std::{collections::BTreeMap, path::PathBuf};
 use tracing::info;
 
 pub struct Sideloader<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> {
@@ -184,47 +183,74 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             .download_team_provisioning_profile(&team, &main_app_id, None)
             .await?;
 
-        let mut provisioning_profiles: Vec<(String, Profile, Dictionary)> = Vec::new();
+        let mut provisioning_profiles: BTreeMap<PathBuf, BundleInputs> = BTreeMap::new();
+
+        let extensions = app.bundle.app_extensions();
 
         match extensions_behavior {
             ExtensionsBehavior::ReuseMain => {
                 // For each extension bundle id, push the main provisioning profile and entitlements to the provisioning_profiles vector
                 let main_entitlements =
-                    ProvisioningProfile::parse(main_provisioning_profile.encoded_profile.as_ref())?
-                        .entitlements()
-                        .clone();
-                let extensions = app.bundle.app_extensions();
+                    get_entitlements(&team.team_id, &app.bundle, &main_provisioning_profile)?;
                 for ext in extensions {
-                    provisioning_profiles.push((
-                        ext.bundle_identifier().unwrap_or_default().to_string(),
-                        main_provisioning_profile.clone(),
-                        main_entitlements.clone(),
-                    ));
+                    provisioning_profiles.insert(
+                        ext.bundle_dir
+                            .strip_prefix(&app.bundle.bundle_dir)?
+                            .to_path_buf(),
+                        BundleInputs {
+                            entitlements: main_entitlements.clone(),
+                            profile: Some(
+                                main_provisioning_profile.encoded_profile.as_ref().to_vec(),
+                            ),
+                        },
+                    );
                 }
+                provisioning_profiles.insert(
+                    PathBuf::new(),
+                    BundleInputs {
+                        entitlements: main_entitlements,
+                        profile: Some(main_provisioning_profile.encoded_profile.as_ref().to_vec()),
+                    },
+                );
             }
             ExtensionsBehavior::RegisterAll => {
-                for id in app_ids
-                    .into_iter()
-                    .filter(|id| id.identifier != main_app_id.identifier)
-                {
+                for id in app_ids.into_iter() {
                     let bundle_id = id.identifier.clone();
 
-                    let profile = self
-                        .dev_session
-                        .download_team_provisioning_profile(&team, &id, None)
-                        .await
-                        .context(format!(
-                            "Failed to download provisioning profile for {}",
-                            bundle_id
-                        ))?;
+                    let (profile, ext) = if id.identifier == main_app_id.identifier {
+                        (&main_provisioning_profile, &app.bundle)
+                    } else {
+                        (
+                            &self
+                                .dev_session
+                                .download_team_provisioning_profile(&team, &id, None)
+                                .await
+                                .context(format!(
+                                    "Failed to download provisioning profile for {}",
+                                    bundle_id
+                                ))?,
+                            extensions
+                                .iter()
+                                .find(|b| b.bundle_identifier() == Some(&bundle_id))
+                                .ok_or_report()?,
+                        )
+                    };
 
-                    let parsed_profile =
-                        ProvisioningProfile::parse(profile.encoded_profile.as_ref())?;
-                    let entitlements = parsed_profile.entitlements().clone();
-
-                    provisioning_profiles.push((bundle_id, profile, entitlements));
+                    provisioning_profiles.insert(
+                        ext.bundle_dir
+                            .strip_prefix(&app.bundle.bundle_dir)?
+                            .to_path_buf(),
+                        BundleInputs {
+                            entitlements: get_entitlements(&team.team_id, ext, profile)?,
+                            profile: Some(profile.encoded_profile.as_ref().to_vec()),
+                        },
+                    );
                 }
             }
+        }
+
+        for (key, entry) in provisioning_profiles.iter() {
+            println!("{:?}: {:#?}", key, entry.entitlements);
         }
 
         if let Some(callback) = &progress_callback {
@@ -254,9 +280,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             &mut app,
             &cert_identity,
             &main_provisioning_profile,
-            &mut provisioning_profiles,
-            &special,
-            &team,
+            provisioning_profiles,
             progress_callback,
         )
         .await

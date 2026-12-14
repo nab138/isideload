@@ -62,7 +62,8 @@ futures = "0.3.34"
 ws_stream_wasm = { version = "0.7.5", optional = true}
 web-time = "1"
 x509-cert = "0.2.5"
-apple-codesign-quick = "0.1.0"
+apple-codesign-quick = { git = "https://tangled.org/dadoum.zone/apple-crates" }
+regex = "1.13.2"
 
 
 # There is a bug in rustls-platform-verifier that causes an invalid certificate error with apple's root cert.

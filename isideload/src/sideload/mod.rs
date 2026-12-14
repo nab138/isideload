@@ -7,3 +7,4 @@ pub mod install;
 pub mod sideloader;
 pub mod sign;
 pub use builder::{SideloaderBuilder, TeamSelection};
+pub mod entitlements;
