@@ -61,8 +61,7 @@ impl Bundle {
                     .filter_map(|entry| entry.ok())
                     .filter(|entry| {
                         entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false)
-                            && isideload_vfs::fs::metadata(entry.path().join("Info.plist"))
-                                .is_ok()
+                            && isideload_vfs::fs::metadata(entry.path().join("Info.plist")).is_ok()
                     })
                     .filter_map(|entry| Bundle::new(entry.path()).ok()),
             );
@@ -106,9 +105,10 @@ impl Bundle {
             for task in bg_tasks.iter_mut() {
                 if let Value::String(task_id) = task
                     && let Some(old_bundle_id) = &old_id
-                        && task_id.contains(old_bundle_id) {
-                            *task_id = task_id.replace(old_bundle_id, id);
-                        }
+                    && task_id.contains(old_bundle_id)
+                {
+                    *task_id = task_id.replace(old_bundle_id, id);
+                }
             }
         }
 
@@ -122,6 +122,13 @@ impl Bundle {
         self.app_info
             .get("CFBundleIdentifier")
             .and_then(|v| v.as_string())
+    }
+
+    pub fn executable(&self) -> Option<PathBuf> {
+        self.app_info
+            .get("CFBundleExecutable")
+            .and_then(|v| v.as_string())
+            .map(|name| self.bundle_dir.join(name))
     }
 
     pub fn bundle_name(&self) -> Option<&str> {

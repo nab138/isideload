@@ -76,7 +76,7 @@ async fn main() {
             println!(
                 "Or, select one of these numbers to receive the code instead. (Type \"p<id>\" to select, e.g. \"p1\"):"
             );
-            for (_, n) in other_numbers.iter().enumerate() {
+            for n in other_numbers.iter() {
                 println!("ID {}: {}", n.id, n.number_with_dial_code);
             }
         }
@@ -199,7 +199,6 @@ async fn main() {
         .install_app(
             &provider,
             app_path,
-            true,
             None::<fn(f32) -> std::future::Ready<()>>,
             None,
         )
