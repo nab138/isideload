@@ -10,15 +10,9 @@ A Rust library for sideloading iOS applications using an Apple ID. Used in [Cros
 
 A full example is available is in [examples/minimal](examples/minimal/).
 
-## TODO
+## Performance
 
-Things left todo before the rewrite is considered finished
-
-- Proper entitlement handling
-  - actually parse macho files and stuff, right now it just uses the bare minimum and applies extra entitlements for livecontainer
-- Reduce duplicate dependencies
-  - partially just need to wait for the rust crypto ecosystem to get through another release cycle
-- More parallelism and caching for better performance
+isideload performes reasonably quick, but not as fast as it could be. I designed the codebase in such a way that it should be easy to implement more parallelism and caching in the future. This is relatively low priority for me however, since shipping features is more important.
 
 ## Licensing
 
