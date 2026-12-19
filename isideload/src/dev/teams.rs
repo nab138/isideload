@@ -1,6 +1,8 @@
+use plist::Dictionary;
+
 use crate::dev::{
     developer_session::DeveloperSession,
-    device_type::{DeveloperDeviceType::*, dev_url},
+    device_type::{DeveloperDeviceType::*, dev_request},
 };
 use rootcause::prelude::*;
 use serde::Deserialize;
@@ -20,9 +22,10 @@ pub trait TeamsApi {
     fn developer_session(&mut self) -> &mut DeveloperSession;
 
     async fn list_teams(&mut self) -> Result<Vec<DeveloperTeam>, Report> {
+        let (url, body) = dev_request("listTeams", Any, Dictionary::new());
         let response: Vec<DeveloperTeam> = self
             .developer_session()
-            .send_dev_request(&dev_url("listTeams", Any), None, "teams")
+            .send_dev_request(&url, body, "teams")
             .await
             .context("Failed to list developer teams")?;
 

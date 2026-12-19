@@ -1,7 +1,7 @@
 use crate::dev::{
     app_ids::AppId,
     developer_session::DeveloperSession,
-    device_type::{DeveloperDeviceType, dev_url},
+    device_type::{DeveloperDeviceType, dev_request},
     normalize_app_names,
     teams::DeveloperTeam,
 };
@@ -32,13 +32,10 @@ pub trait AppGroupsApi {
             "teamId": &team.team_id,
         });
 
+        let (url, body) = dev_request("listApplicationGroups", device_type, body);
         let app_groups: Vec<AppGroup> = self
             .developer_session()
-            .send_dev_request(
-                &dev_url("listApplicationGroups", device_type),
-                body,
-                "applicationGroupList",
-            )
+            .send_dev_request(&url, body, "applicationGroupList")
             .await
             .context("Failed to list developer app groups")?;
 
@@ -58,13 +55,10 @@ pub trait AppGroupsApi {
             "identifier": identifier,
         });
 
+        let (url, body) = dev_request("addApplicationGroup", device_type, body);
         let app_group: AppGroup = self
             .developer_session()
-            .send_dev_request(
-                &dev_url("addApplicationGroup", device_type),
-                body,
-                "applicationGroup",
-            )
+            .send_dev_request(&url, body, "applicationGroup")
             .await
             .context("Failed to add developer app group")?;
 
@@ -84,11 +78,9 @@ pub trait AppGroupsApi {
             "appIdId": &app_id.app_id_id,
         });
 
+        let (url, body) = dev_request("assignApplicationGroupToAppId", device_type, body);
         self.developer_session()
-            .send_dev_request_no_response(
-                &dev_url("assignApplicationGroupToAppId", device_type),
-                body,
-            )
+            .send_dev_request_no_response(&url, body)
             .await
             .context("Failed to assign developer app group")?;
 
@@ -103,7 +95,7 @@ pub trait AppGroupsApi {
         device_type: impl Into<Option<DeveloperDeviceType>> + Send,
     ) -> Result<AppGroup, Report> {
         let device_type = device_type.into();
-        let groups = self.list_app_groups(team, device_type.clone()).await?;
+        let groups = self.list_app_groups(team, device_type).await?;
         let matching_group = groups.iter().find(|g| g.identifier == identifier);
 
         if let Some(group) = matching_group {
