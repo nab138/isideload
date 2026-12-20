@@ -132,9 +132,7 @@ pub async fn run_device_command(args: &DeviceArgs) -> Result<(), Report> {
                             .ok_or_report()
                             .context(format!("No installed app found with name {}", name))?
                     } else {
-                        return Err(report!(
-                            "Either --app-name or --app-bundle-id must be specified"
-                        ));
+                        bail!("Either --app-name or --app-bundle-id must be specified");
                     };
                     let house_arrest_client = HouseArrestClient::connect(&provider).await?;
                     place_file(
