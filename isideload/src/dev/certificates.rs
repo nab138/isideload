@@ -1,6 +1,6 @@
 use crate::dev::{
     developer_session::DeveloperSession,
-    device_type::{DeveloperDeviceType, dev_url},
+    device_type::{DeveloperDeviceType, dev_request},
     teams::DeveloperTeam,
 };
 use plist::{Data, Date};
@@ -85,13 +85,10 @@ pub trait CertificatesApi {
             "teamId": &team.team_id,
         });
 
+        let (url, body) = dev_request("listAllDevelopmentCerts", device_type, body);
         let certs: Vec<DevelopmentCertificate> = self
             .developer_session()
-            .send_dev_request(
-                &dev_url("listAllDevelopmentCerts", device_type),
-                body,
-                "certificates",
-            )
+            .send_dev_request(&url, body, "certificates")
             .await
             .context("Failed to list development certificates")?;
 
@@ -136,11 +133,9 @@ pub trait CertificatesApi {
             "serialNumber": serial_number,
         });
 
+        let (url, body) = dev_request("revokeDevelopmentCert", device_type, body);
         self.developer_session()
-            .send_dev_request_no_response(
-                &dev_url("revokeDevelopmentCert", device_type),
-                Some(body),
-            )
+            .send_dev_request_no_response(&url, body)
             .await
             .context("Failed to revoke development certificate")?;
 
@@ -161,13 +156,10 @@ pub trait CertificatesApi {
             "machineId": Uuid::new_v4().to_string().to_uppercase(),
         });
 
+        let (url, body) = dev_request("submitDevelopmentCSR", device_type, body);
         let cert: CertRequest = self
             .developer_session()
-            .send_dev_request(
-                &dev_url("submitDevelopmentCSR", device_type),
-                body,
-                "certRequest",
-            )
+            .send_dev_request(&url, body, "certRequest")
             .await
             .context("Failed to submit development CSR")?;
 

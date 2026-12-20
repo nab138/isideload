@@ -1,7 +1,9 @@
 use std::fmt::Display;
 
 use crate::{
-    dev::{developer_session::DeveloperSession, teams::DeveloperTeam},
+    dev::{
+        developer_session::DeveloperSession, device_type::DeveloperDeviceType, teams::DeveloperTeam,
+    },
     sideload::{bundle::Bundle, sideloader::Sideloader},
     util::{
         callbacks::{ExtensionsBehaviorCallback, MaxCertsCallback},
@@ -81,6 +83,7 @@ pub struct SideloaderBuilder<C: MaxCertsCallback, E: ExtensionsBehaviorCallback>
     storage: Option<Box<dyn SideloadingStorage>>,
     machine_name: Option<String>,
     delete_app_after_install: bool,
+    device_type: DeveloperDeviceType,
 }
 
 impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> SideloaderBuilder<C, E> {
@@ -95,6 +98,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> SideloaderBuilder<C, E>
             max_certs_behavior: None,
             delete_app_after_install: true,
             extensions_behavior: None,
+            device_type: DeveloperDeviceType::Ios,
         }
     }
 
@@ -143,13 +147,18 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> SideloaderBuilder<C, E>
         self
     }
 
+    pub fn device_type(mut self, device_type: DeveloperDeviceType) -> Self {
+        self.device_type = device_type;
+        self
+    }
+
     /// Build the `Sideloader` instance with the provided configuration
     pub fn build(self) -> Sideloader<C, E>
     where
         C: MaxCertsCallback,
         E: ExtensionsBehaviorCallback,
     {
-        Sideloader::new(
+        let mut sideloader = Sideloader::new(
             self.developer_session,
             self.apple_email,
             self.team_selection.unwrap_or(TeamSelection::First),
@@ -162,6 +171,8 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> SideloaderBuilder<C, E>
                     ExtensionsBehavior::RegisterAll,
                 )),
             self.delete_app_after_install,
-        )
+        );
+        sideloader.set_device_type(self.device_type);
+        sideloader
     }
 }

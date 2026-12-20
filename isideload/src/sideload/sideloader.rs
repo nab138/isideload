@@ -3,6 +3,7 @@ use crate::{
         app_groups::AppGroupsApi,
         app_ids::{AppIdsApi, Profile},
         developer_session::DeveloperSession,
+        device_type::DeveloperDeviceType,
         devices::DevicesApi,
         teams::{DeveloperTeam, TeamsApi},
     },
@@ -38,6 +39,7 @@ pub struct Sideloader<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> {
     extensions_behavior: ExtensionsBehaviorSelection<E>,
     delete_app_after_install: bool,
     team: Option<DeveloperTeam>,
+    device_type: DeveloperDeviceType,
 }
 
 impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
@@ -65,6 +67,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             extensions_behavior,
             delete_app_after_install,
             team: None,
+            device_type: DeveloperDeviceType::Ios,
         }
     }
 
@@ -117,7 +120,12 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             .behavior(app.bundle.app_extensions())
             .await?;
         let mut app_ids = app
-            .register_app_ids(&extensions_behavior, &mut self.dev_session, &team)
+            .register_app_ids(
+                &extensions_behavior,
+                &mut self.dev_session,
+                &team,
+                self.device_type,
+            )
             .await?;
         let main_app_id = match app_ids
             .iter()
@@ -181,7 +189,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
 
         let main_provisioning_profile = self
             .dev_session
-            .download_team_provisioning_profile(&team, &main_app_id, None)
+            .download_team_provisioning_profile(&team, &main_app_id, self.device_type)
             .await?;
 
         let mut provisioning_profiles: Vec<(String, Profile, Dictionary)> = Vec::new();
@@ -211,7 +219,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
 
                     let profile = self
                         .dev_session
-                        .download_team_provisioning_profile(&team, &id, None)
+                        .download_team_provisioning_profile(&team, &id, self.device_type)
                         .await
                         .context(format!(
                             "Failed to download provisioning profile for {}",
@@ -289,7 +297,12 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
 
         let team = self.get_team().await?;
         self.dev_session
-            .ensure_device_registered(&team, &device_info.name, &device_info.udid, None)
+            .ensure_device_registered(
+                &team,
+                &device_info.name,
+                &device_info.udid,
+                self.device_type,
+            )
             .await?;
 
         let (signed_app_path, special_app) = self
@@ -363,6 +376,10 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
 
     pub fn get_dev_session(&mut self) -> &mut DeveloperSession {
         &mut self.dev_session
+    }
+
+    pub fn set_device_type(&mut self, device_type: DeveloperDeviceType) {
+        self.device_type = device_type;
     }
 
     pub fn get_email(&self) -> &str {
