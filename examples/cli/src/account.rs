@@ -1,5 +1,5 @@
 use clap::{Args, Subcommand};
-use isideload::dev::certificates::CertificatesApi;
+use isideload::{dev::certificates::CertificatesApi, sideload::builder::ExtensionsBehavior};
 use rootcause::prelude::*;
 
 use crate::{auth::OptionalAuthArgs, utils::account::get_sideloader};
@@ -27,8 +27,12 @@ pub(crate) struct RevokeCertificatesArgs {
 }
 
 pub async fn run_account_command(args: &AccountArgs) -> Result<(), Report> {
-    let mut sideloader =
-        get_sideloader(args.auth.email.clone(), args.auth.password.clone()).await?;
+    let mut sideloader = get_sideloader(
+        args.auth.email.clone(),
+        args.auth.password.clone(),
+        ExtensionsBehavior::RegisterAll,
+    )
+    .await?;
 
     let mut dev_session = sideloader.get_dev_session().clone();
     let team = sideloader.get_team().await?;

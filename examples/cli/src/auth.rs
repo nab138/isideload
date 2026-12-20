@@ -34,10 +34,10 @@ struct LoginArgs {
 #[derive(Debug, Args)]
 pub(crate) struct OptionalAuthArgs {
     /// Apple ID email to use. If you specify an email and password and are already logged in, this will be used instead.
-    #[arg(short, long, env = "APPLE_ID")]
+    #[arg(short, long, env = "APPLE_ID", global = true)]
     pub email: Option<String>,
     /// Apple ID password to use. If you specify an email and password and are already logged in, this will be used instead.
-    #[arg(short, long, env = "APPLE_PASSWORD")]
+    #[arg(short, long, env = "APPLE_PASSWORD", global = true)]
     pub password: Option<String>,
 }
 

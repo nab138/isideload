@@ -13,7 +13,9 @@ use isideload::{
         teams::DeveloperTeam,
     },
     sideload::{
-        SideloaderBuilder, TeamSelection, builder::MaxCertsBehavior, sideloader::Sideloader,
+        SideloaderBuilder, TeamSelection,
+        builder::{ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior},
+        sideloader::Sideloader,
     },
     util::{
         callbacks::{ExtensionsBehaviorCallbackBox, MaxCertsCallbackBox},
@@ -151,6 +153,7 @@ pub async fn get_apple_account(email: &str, password: &str) -> Result<AppleAccou
 pub async fn get_sideloader(
     email: Option<String>,
     password: Option<String>,
+    extensions_behavior: ExtensionsBehavior,
 ) -> Result<Sideloader<MaxCertsCallbackBox, ExtensionsBehaviorCallbackBox>, Report> {
     let dev_session = get_developer_session(email.clone(), password.clone()).await?;
     let storage = KeyringStorage::new(SERVICE_NAME.to_string());
@@ -222,6 +225,7 @@ pub async fn get_sideloader(
     Ok(SideloaderBuilder::new(dev_session, apple_id.to_string())
         .team_selection(TeamSelection::PromptOnce(team_selection_prompt))
         .max_certs_behavior(MaxCertsBehavior::Prompt(cert_selection_prompt))
+        .extensions_behavior(ExtensionsBehaviorSelection::Fixed(extensions_behavior))
         .storage(Box::new(KeyringStorage::new("minimal".to_string())))
         .machine_name("isideload-minimal".to_string())
         .build())

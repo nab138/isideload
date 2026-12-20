@@ -6,6 +6,7 @@ use rootcause::{option_ext::OptionExt, prelude::*};
 
 use crate::{
     auth::OptionalAuthArgs,
+    sideload::ExtensionsBehaviorArg,
     utils::{account::get_sideloader, device::get_provider},
 };
 
@@ -30,11 +31,18 @@ pub(crate) struct SignArgs {
     /// Optional pairing file to sign apps like AltStore which want the pairing file embedded in the .IPA
     #[arg(short = 'f', long)]
     pairing_file_path: Option<String>,
+    /// Behavior used when an app contains sub bundles
+    #[arg(short = 'x', long, value_enum, default_value_t = ExtensionsBehaviorArg::RegisterAll)]
+    extensions_behavior: ExtensionsBehaviorArg,
 }
 
 pub async fn run_sign_command(args: &SignArgs) -> Result<(), Report> {
-    let mut sideloader =
-        get_sideloader(args.auth.email.clone(), args.auth.password.clone()).await?;
+    let mut sideloader = get_sideloader(
+        args.auth.email.clone(),
+        args.auth.password.clone(),
+        args.extensions_behavior.to_extensions_behavior(),
+    )
+    .await?;
 
     let (name, udid) = if args.read_device {
         let device_provider = get_provider(args.udid.clone()).await?;

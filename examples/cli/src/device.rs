@@ -49,28 +49,29 @@ pub(crate) struct PairArgs {
 #[derive(Debug, Subcommand)]
 enum PairAction {
     /// Generate a pairing file and output it to stdout or disk
-    GeneratePairingFile(GeneratePairingArgs),
+    Generate(GenerateArgs),
     /// List supported pairing apps on the iDevice
-    ListPairingApps,
+    ListApps,
     /// Place a pairing file into supported apps
-    PlacePairingFile(PlacePairingArgs),
+    Place(PlaceArgs),
 }
 
 #[derive(Debug, Args)]
-pub(crate) struct GeneratePairingArgs {
+pub(crate) struct GenerateArgs {
     /// Path to output the pairing file to. If not specified, the pairing file will be printed to stdout
     #[arg(short, long)]
     output: Option<String>,
 }
 
 #[derive(Debug, Args)]
-pub(crate) struct PlacePairingArgs {
+#[group(required = true, multiple = false)]
+pub(crate) struct PlaceArgs {
     /// The name of the app to place the pairing file into
-    #[arg(short = 'n', long)]
-    app_name: Option<String>,
+    #[arg(short, long)]
+    name: Option<String>,
     /// The bundle ID of the app to place the pairing file into
-    #[arg(short = 'b', long)]
-    app_bundle_id: Option<String>,
+    #[arg(short, long)]
+    bundle_id: Option<String>,
 }
 
 pub async fn run_device_command(args: &DeviceArgs) -> Result<(), Report> {
@@ -81,7 +82,7 @@ pub async fn run_device_command(args: &DeviceArgs) -> Result<(), Report> {
                 let provider = dev.to_provider(UsbmuxdAddr::from_env_var().unwrap(), "isidecli");
                 let device_info = IdeviceInfo::from_device(&provider).await?;
                 println!(
-                    "Name: {}, UDID: {} (iOS {})",
+                    "{} (UDID: {}, iOS {})",
                     device_info.name, device_info.udid, device_info.version
                 );
             }
@@ -105,7 +106,7 @@ pub async fn run_device_command(args: &DeviceArgs) -> Result<(), Report> {
             .await?;
 
             match &args.action {
-                PairAction::GeneratePairingFile(args) => {
+                PairAction::Generate(args) => {
                     if let Some(path) = &args.output {
                         std::fs::write(path, pairing_file)
                             .context("Failed to write pairing file")?;
@@ -115,10 +116,10 @@ pub async fn run_device_command(args: &DeviceArgs) -> Result<(), Report> {
                         stdout.flush()?;
                     }
                 }
-                PairAction::PlacePairingFile(args) => {
+                PairAction::Place(args) => {
                     let mut instproxy_client = InstallationProxyClient::connect(&provider).await?;
                     let apps = installed_pairing_apps(&mut instproxy_client).await?;
-                    let app = if let Some(bundle_id) = &args.app_bundle_id {
+                    let app = if let Some(bundle_id) = &args.bundle_id {
                         apps.into_iter()
                             .find(|app| app.bundle_id == *bundle_id)
                             .ok_or_report()
@@ -126,13 +127,13 @@ pub async fn run_device_command(args: &DeviceArgs) -> Result<(), Report> {
                                 "No installed app found with bundle ID {}",
                                 bundle_id
                             ))?
-                    } else if let Some(name) = &args.app_name {
+                    } else if let Some(name) = &args.name {
                         apps.into_iter()
                             .find(|app| app.name == *name)
                             .ok_or_report()
                             .context(format!("No installed app found with name {}", name))?
                     } else {
-                        bail!("Either --app-name or --app-bundle-id must be specified");
+                        bail!("Either name or bundle id must be specified");
                     };
                     let house_arrest_client = HouseArrestClient::connect(&provider).await?;
                     place_file(
@@ -147,12 +148,12 @@ pub async fn run_device_command(args: &DeviceArgs) -> Result<(), Report> {
                         app.name, app.bundle_id
                     );
                 }
-                PairAction::ListPairingApps => {
+                PairAction::ListApps => {
                     let mut instproxy_client = InstallationProxyClient::connect(&provider).await?;
                     let apps = installed_pairing_apps(&mut instproxy_client).await?;
                     for app in apps {
                         println!(
-                            "{}: Bundle ID: {} (File: {})",
+                            "{} (Bundle ID: {}, File: {})",
                             app.name, app.bundle_id, app.path
                         );
                     }

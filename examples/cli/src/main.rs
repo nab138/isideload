@@ -19,8 +19,8 @@ mod utils;
 #[command(name = "isidecli", version)]
 struct Cli {
     /// The log level to use, defaults to INFO if not specified
-    #[arg(short, long, global = true)]
-    log_level: Option<LogLevel>,
+    #[arg(short = 'L', long, global = true, value_enum, default_value_t = LogLevel::Info)]
+    log_level: LogLevel,
 
     #[command(subcommand)]
     command: Command,
@@ -63,16 +63,12 @@ async fn main() {
         .expect("Failed to install rustls crypto provider");
     isideload::init().expect("Failed to initialize error reporting");
     let subscriber = FmtSubscriber::builder()
-        .with_max_level(if let Some(level) = cli.log_level {
-            match level {
-                LogLevel::Error => Level::ERROR,
-                LogLevel::Warn => Level::WARN,
-                LogLevel::Info => Level::INFO,
-                LogLevel::Debug => Level::DEBUG,
-                LogLevel::Trace => Level::TRACE,
-            }
-        } else {
-            Level::INFO
+        .with_max_level(match cli.log_level {
+            LogLevel::Error => Level::ERROR,
+            LogLevel::Warn => Level::WARN,
+            LogLevel::Info => Level::INFO,
+            LogLevel::Debug => Level::DEBUG,
+            LogLevel::Trace => Level::TRACE,
         })
         .finish();
     tracing::subscriber::set_global_default(subscriber).expect("setting default subscriber failed");
