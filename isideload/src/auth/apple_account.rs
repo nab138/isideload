@@ -720,7 +720,7 @@ impl std::fmt::Display for AppleAccount {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppToken {
     pub token: String,
     pub duration: u64,
