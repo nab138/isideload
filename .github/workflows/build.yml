@@ -30,14 +30,15 @@ jobs:
           - platform: "ubuntu-latest"
             artifact_name: "isidecli"
             asset_name: "isidecli-linux"
-            package: "cli"
+            package: "isidecli"
           - platform: "windows-latest"
             artifact_name: "isidecli.exe"
             asset_name: "isidecli-windows.exe"
-            package: "cli"
+            package: "isidecli"
           - platform: "macos-latest"
             artifact_name: "isidecli"
             asset_name: "isidecli-macos"
+            package: "isidecli"
 
     runs-on: ${{ matrix.platform }}
     steps:
