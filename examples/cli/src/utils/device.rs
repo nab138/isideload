@@ -1,17 +1,12 @@
 use idevice::{
     provider::UsbmuxdProvider,
-    usbmuxd::{UsbmuxdAddr, UsbmuxdConnection},
+    usbmuxd::{UsbmuxdAddr, UsbmuxdConnection, UsbmuxdDevice},
 };
 use rootcause::prelude::*;
 
 pub async fn get_provider(udid: Option<String>) -> Result<UsbmuxdProvider, Report> {
-    let usbmuxd = UsbmuxdConnection::default().await;
-    if usbmuxd.is_err() {
-        bail!("Failed to connect to usbmuxd: {:?}", usbmuxd.err());
-    }
-    let mut usbmuxd = usbmuxd.unwrap();
+    let devs = get_devices().await?;
 
-    let devs = usbmuxd.get_devices().await.unwrap();
     if devs.is_empty() {
         bail!("No devices found");
     }
@@ -28,4 +23,14 @@ pub async fn get_provider(udid: Option<String>) -> Result<UsbmuxdProvider, Repor
     }
     .to_provider(UsbmuxdAddr::from_env_var().unwrap(), "isidecli");
     Ok(provider)
+}
+
+pub async fn get_devices() -> Result<Vec<UsbmuxdDevice>, Report> {
+    let usbmuxd = UsbmuxdConnection::default().await;
+    if usbmuxd.is_err() {
+        bail!("Failed to connect to usbmuxd: {:?}", usbmuxd.err());
+    }
+    let mut usbmuxd = usbmuxd.unwrap();
+
+    Ok(usbmuxd.get_devices().await?)
 }
