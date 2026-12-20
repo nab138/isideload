@@ -71,4 +71,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset_name }}
-          path: target/debug/${{ matrix.artifact_name }}
+          path: target/release/${{ matrix.artifact_name }}
