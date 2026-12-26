@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use isideload::{
-    anisette::{AnisetteDataGenerator, remote_v3::RemoteV3AnisetteProvider},
+    anisette::{AnisetteClientInfo, AnisetteDataGenerator, remote_v3::RemoteV3AnisetteProvider},
     auth::{
         apple_account::{
             AppToken, AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse,
@@ -69,7 +69,13 @@ pub async fn get_developer_session(
 
 pub fn get_anisette_provider() -> Result<RemoteV3AnisetteProvider, Report> {
     let anisette_provider = RemoteV3AnisetteProvider::default_provider()?
-        .set_storage(Box::new(KeyringStorage::new(SERVICE_NAME.to_string())));
+        .set_storage(Box::new(KeyringStorage::new(SERVICE_NAME.to_string())))
+        .set_client_info_override(Some(AnisetteClientInfo {
+            client_info:
+                "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+                    .to_string(),
+            user_agent: "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0".to_string(),
+        }));
     Ok(anisette_provider)
 }
 
