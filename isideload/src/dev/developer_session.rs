@@ -27,8 +27,8 @@ pub use super::teams::*;
 
 #[derive(Clone)]
 pub struct DeveloperSession {
-    token: AppToken,
-    adsid: String,
+    pub token: AppToken,
+    pub adsid: String,
     client: Arc<GrandSlam>,
     anisette_generator: AnisetteDataGenerator,
 }

@@ -1,4 +1,4 @@
-name: "Build isideload"
+name: "Build isideload examples"
 
 on:
   push:
@@ -18,12 +18,27 @@ jobs:
           - platform: "ubuntu-latest"
             artifact_name: "minimal"
             asset_name: "minimal-linux"
+            package: "minimal"
           - platform: "windows-latest"
             artifact_name: "minimal.exe"
             asset_name: "minimal-windows.exe"
+            package: "minimal"
           - platform: "macos-latest"
             artifact_name: "minimal"
             asset_name: "minimal-macos"
+            package: "minimal"
+          - platform: "ubuntu-latest"
+            artifact_name: "isidecli"
+            asset_name: "isidecli-linux"
+            package: "isidecli"
+          - platform: "windows-latest"
+            artifact_name: "isidecli.exe"
+            asset_name: "isidecli-windows.exe"
+            package: "isidecli"
+          - platform: "macos-latest"
+            artifact_name: "isidecli"
+            asset_name: "isidecli-macos"
+            package: "isidecli"
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -50,10 +65,10 @@ jobs:
           sudo apt-get install -y pkg-config libdbus-1-dev
 
       - name: Build
-        run: cargo build -p minimal
+        run: cargo build -p ${{ matrix.package }} --release
 
       - name: Upload binary
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset_name }}
-          path: target/debug/${{ matrix.artifact_name }}
+          path: target/release/${{ matrix.artifact_name }}
