@@ -5,6 +5,7 @@ pub mod developer_session;
 pub mod device_type;
 pub mod devices;
 pub mod teams;
+pub mod v1;
 
 // some non-alphanumeric characters cause Developer error 35: An invalid value was provided for the parameter 'appIdName'.
 pub fn normalize_app_names(name: &str) -> String {

@@ -1,16 +1,18 @@
 use crate::{
     dev::{
         app_groups::AppGroupsApi,
-        app_ids::{AppIdsApi, Profile},
+        app_ids::AppIdsApi,
         developer_session::DeveloperSession,
         devices::DevicesApi,
         teams::{DeveloperTeam, TeamsApi},
+        v1::capabilities::CapabilitiesApi,
     },
     sideload::{
         TeamSelection,
         application::{Application, SpecialApp},
         builder::{ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior},
         cert_identity::CertificateIdentity,
+        entitlements::get_entitlements,
         sign,
     },
     util::{
@@ -20,13 +22,11 @@ use crate::{
     },
 };
 
-use std::path::PathBuf;
-
-use apple_codesign_quick::ProvisioningProfile;
+use apple_codesign_quick::{BundleInputs, macho};
 use idevice::provider::IdeviceProvider;
-use plist::Dictionary;
 use rootcause::{option_ext::OptionExt, prelude::*};
-use tracing::info;
+use std::{collections::BTreeMap, path::PathBuf};
+use tracing::{info, warn};
 
 pub struct Sideloader<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> {
     team_selection: TeamSelection,
@@ -75,8 +75,6 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
         &mut self,
         app_path: PathBuf,
         team: Option<DeveloperTeam>,
-        // this will be replaced with proper entitlement handling later
-        increased_memory_limit: bool,
         progress_callback: Option<F>,
         pairing_file: Option<&[u8]>,
         device_udid: Option<&str>,
@@ -147,6 +145,8 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             .ensure_app_group(&team, &main_app_name, &group_identifier, None)
             .await?;
 
+        let extensions = app.bundle.app_extensions();
+
         for app_id in app_ids.iter_mut() {
             app_id
                 .ensure_group_feature(&mut self.dev_session, &team)
@@ -156,10 +156,24 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
                 .assign_app_group(&team, &app_group, app_id, None)
                 .await?;
 
-            if increased_memory_limit {
-                self.dev_session
-                    .add_increased_memory_limit(&team, app_id)
-                    .await?;
+            let macho = if app_id.identifier == main_app_id.identifier {
+                app.bundle.executable()
+            } else {
+                extensions
+                    .iter()
+                    .find(|b| b.bundle_identifier() == Some(&app_id.identifier))
+                    .ok_or_report()?
+                    .executable()
+            }
+            .ok_or_report()?;
+            if let Ok(e) = macho::read_macho_entitlements(&macho) {
+                if let Some(e) = e {
+                    self.dev_session
+                        .v1_apply_capabilities_for_entitlements(&team, app_id, &e)
+                        .await?;
+                }
+            } else {
+                warn!("Failed to read entitlements from {}", app_id.identifier);
             }
         }
 
@@ -184,45 +198,67 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             .download_team_provisioning_profile(&team, &main_app_id, None)
             .await?;
 
-        let mut provisioning_profiles: Vec<(String, Profile, Dictionary)> = Vec::new();
+        let mut provisioning_profiles: BTreeMap<PathBuf, BundleInputs> = BTreeMap::new();
+        let extensions = app.bundle.app_extensions();
 
         match extensions_behavior {
             ExtensionsBehavior::ReuseMain => {
                 // For each extension bundle id, push the main provisioning profile and entitlements to the provisioning_profiles vector
                 let main_entitlements =
-                    ProvisioningProfile::parse(main_provisioning_profile.encoded_profile.as_ref())?
-                        .entitlements()
-                        .clone();
-                let extensions = app.bundle.app_extensions();
+                    get_entitlements(&team.team_id, &app.bundle, &main_provisioning_profile)?;
                 for ext in extensions {
-                    provisioning_profiles.push((
-                        ext.bundle_identifier().unwrap_or_default().to_string(),
-                        main_provisioning_profile.clone(),
-                        main_entitlements.clone(),
-                    ));
+                    provisioning_profiles.insert(
+                        ext.bundle_dir
+                            .strip_prefix(&app.bundle.bundle_dir)?
+                            .to_path_buf(),
+                        BundleInputs {
+                            entitlements: main_entitlements.clone(),
+                            profile: Some(
+                                main_provisioning_profile.encoded_profile.as_ref().to_vec(),
+                            ),
+                        },
+                    );
                 }
+                provisioning_profiles.insert(
+                    PathBuf::new(),
+                    BundleInputs {
+                        entitlements: main_entitlements,
+                        profile: Some(main_provisioning_profile.encoded_profile.as_ref().to_vec()),
+                    },
+                );
             }
             ExtensionsBehavior::RegisterAll => {
-                for id in app_ids
-                    .into_iter()
-                    .filter(|id| id.identifier != main_app_id.identifier)
-                {
+                for id in app_ids.into_iter() {
                     let bundle_id = id.identifier.clone();
 
-                    let profile = self
-                        .dev_session
-                        .download_team_provisioning_profile(&team, &id, None)
-                        .await
-                        .context(format!(
-                            "Failed to download provisioning profile for {}",
-                            bundle_id
-                        ))?;
+                    let (profile, ext) = if id.identifier == main_app_id.identifier {
+                        (&main_provisioning_profile, &app.bundle)
+                    } else {
+                        (
+                            &self
+                                .dev_session
+                                .download_team_provisioning_profile(&team, &id, None)
+                                .await
+                                .context(format!(
+                                    "Failed to download provisioning profile for {}",
+                                    bundle_id
+                                ))?,
+                            extensions
+                                .iter()
+                                .find(|b| b.bundle_identifier() == Some(&bundle_id))
+                                .ok_or_report()?,
+                        )
+                    };
 
-                    let parsed_profile =
-                        ProvisioningProfile::parse(profile.encoded_profile.as_ref())?;
-                    let entitlements = parsed_profile.entitlements().clone();
-
-                    provisioning_profiles.push((bundle_id, profile, entitlements));
+                    provisioning_profiles.insert(
+                        ext.bundle_dir
+                            .strip_prefix(&app.bundle.bundle_dir)?
+                            .to_path_buf(),
+                        BundleInputs {
+                            entitlements: get_entitlements(&team.team_id, ext, profile)?,
+                            profile: Some(profile.encoded_profile.as_ref().to_vec()),
+                        },
+                    );
                 }
             }
         }
@@ -254,9 +290,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             &mut app,
             &cert_identity,
             &main_provisioning_profile,
-            &mut provisioning_profiles,
-            &special,
-            &team,
+            provisioning_profiles,
             progress_callback,
         )
         .await
@@ -276,8 +310,6 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
         &mut self,
         device_provider: &impl IdeviceProvider,
         app_path: PathBuf,
-        // this is gross but will be replaced with proper entitlement handling later
-        increased_memory_limit: bool,
         progress_callback: Option<F>,
         pairing_file: Option<&[u8]>,
     ) -> Result<Option<SpecialApp>, Report>
@@ -296,7 +328,6 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             .sign_app(
                 app_path,
                 Some(team),
-                increased_memory_limit,
                 progress_callback,
                 pairing_file,
                 Some(&device_info.udid),
