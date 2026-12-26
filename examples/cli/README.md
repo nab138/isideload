@@ -2,9 +2,8 @@
 
 A simple CLI for sideloading iOS apps and interacting with Apple Developer APIs using isideload.
 
-WIP
-
-Help:
+Install:
+`cargo install isidecli`
 
 ```bash
 Sideload iOS apps and interact with developer APIs
