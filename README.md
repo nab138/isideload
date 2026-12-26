@@ -4,6 +4,10 @@
 
 A Rust library for sideloading iOS applications using an Apple ID. Used in [CrossCode](https://github.com/nab138/CrossCode) and [iloader](https://iloader.app).
 
+### isidecli
+
+A simple command line interface for sideloading iOS apps and interacting with Apple Developer APIs using isideload, as well as some various utilities. Install with `cargo install isidecli`. See [examples/cli](examples/cli) for more information.
+
 ## Usage
 
 **You must call `isideload::init()` at the start of your program to ensure that errors are properly reported.** If you don't, errors related to network requests will not show any details.
