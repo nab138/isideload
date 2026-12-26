@@ -31,6 +31,7 @@ pub async fn run_account_command(args: &AccountArgs) -> Result<(), Report> {
         args.auth.email.clone(),
         args.auth.password.clone(),
         ExtensionsBehavior::RegisterAll,
+        &args.auth.anisette_server,
     )
     .await?;
 

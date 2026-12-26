@@ -32,6 +32,15 @@ struct LoginArgs {
     /// Apple ID password to log in with
     #[arg(short, long, env = "APPLE_PASSWORD")]
     password: String,
+    /// The anisette server URL (with or without https:// or http://) to use for login
+    #[arg(
+        short = 's',
+        long,
+        env = "ANISETTE_SERVER",
+        global = true,
+        default_value = "ani.iloader.app"
+    )]
+    pub anisette_server: String,
 }
 
 #[derive(Debug, Args)]
@@ -42,13 +51,27 @@ pub(crate) struct OptionalAuthArgs {
     /// Apple ID password to use. If you specify an email and password and are already logged in, this will be used instead.
     #[arg(short, long, env = "APPLE_PASSWORD", global = true)]
     pub password: Option<String>,
+    /// The anisette server URL (with or without https:// or http://) to use for login
+    #[arg(
+        short = 's',
+        long,
+        env = "ANISETTE_SERVER",
+        global = true,
+        default_value = "ani.iloader.app"
+    )]
+    pub anisette_server: String,
 }
 
 pub async fn run_auth_command(args: &AuthArgs) -> Result<(), Report> {
     let storage = KeyringStorage::new(SERVICE_NAME.to_string());
     match &args.action {
         AuthAction::Login(login_args) => {
-            let mut account = get_apple_account(&login_args.email, &login_args.password).await?;
+            let mut account = get_apple_account(
+                &login_args.email,
+                &login_args.password,
+                &login_args.anisette_server,
+            )
+            .await?;
             let dev_session = DeveloperSession::from_account(&mut account).await?;
             storage.store(ADSID_KEY, &dev_session.adsid)?;
             storage.store(TOKEN_KEY, &serde_json::to_string(&dev_session.token)?)?;

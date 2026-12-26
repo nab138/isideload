@@ -47,6 +47,7 @@ pub async fn run_sideload_command(args: &SideloadArgs) -> Result<(), Report> {
         args.auth.email.clone(),
         args.auth.password.clone(),
         args.extensions_behavior.to_extensions_behavior(),
+        &args.auth.anisette_server,
     )
     .await?;
 

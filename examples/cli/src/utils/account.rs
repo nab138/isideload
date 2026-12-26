@@ -35,9 +35,10 @@ pub(crate) static APPLE_ID_KEY: &str = "apple_id";
 pub async fn get_developer_session(
     email: Option<String>,
     password: Option<String>,
+    anisette_server: &str,
 ) -> Result<DeveloperSession, Report> {
     if let (Some(email), Some(password)) = (email, password) {
-        let mut account = get_apple_account(&email, &password).await?;
+        let mut account = get_apple_account(&email, &password, anisette_server).await?;
         let session = DeveloperSession::from_account(&mut account).await?;
         return Ok(session);
     }
@@ -50,8 +51,9 @@ pub async fn get_developer_session(
         if let (Some(adsid), Some(token)) = (adsid, token) {
             if let Ok(token) = serde_json::from_str::<AppToken>(&token) {
                 // TODO: check expiry
-                let generator =
-                    AnisetteDataGenerator::new(Arc::new(RwLock::new(get_anisette_provider()?)));
+                let generator = AnisetteDataGenerator::new(Arc::new(RwLock::new(
+                    get_anisette_provider(anisette_server)?,
+                )));
                 let client =
                     GrandSlam::new(generator.get_client_info().await?, false, None).await?;
                 let session = DeveloperSession::new(token, adsid, Arc::new(client), generator);
@@ -67,8 +69,17 @@ pub async fn get_developer_session(
     bail!("No valid session found and no credentials provided.");
 }
 
-pub fn get_anisette_provider() -> Result<RemoteV3AnisetteProvider, Report> {
+pub fn get_anisette_provider(server: &str) -> Result<RemoteV3AnisetteProvider, Report> {
+    if server.is_empty() {
+        bail!("Anisette server URL cannot be empty");
+    }
+    let url = if !server.starts_with("http://") && !server.starts_with("https://") {
+        format!("https://{}", server)
+    } else {
+        server.to_string()
+    };
     let anisette_provider = RemoteV3AnisetteProvider::default_provider()?
+        .set_url(&url)
         .set_storage(Box::new(KeyringStorage::new(SERVICE_NAME.to_string())))
         .set_client_info_override(Some(AnisetteClientInfo {
             client_info:
@@ -79,7 +90,11 @@ pub fn get_anisette_provider() -> Result<RemoteV3AnisetteProvider, Report> {
     Ok(anisette_provider)
 }
 
-pub async fn get_apple_account(email: &str, password: &str) -> Result<AppleAccount, Report> {
+pub async fn get_apple_account(
+    email: &str,
+    password: &str,
+    anisette_server: &str,
+) -> Result<AppleAccount, Report> {
     let get_2fa_code = async |params: TwoFactorCallbackParams| {
         let mut code = String::new();
 
@@ -151,7 +166,7 @@ pub async fn get_apple_account(email: &str, password: &str) -> Result<AppleAccou
     };
 
     AppleAccount::builder(&email)
-        .anisette_provider(get_anisette_provider()?)
+        .anisette_provider(get_anisette_provider(anisette_server)?)
         .login(&password, get_2fa_code)
         .await
 }
@@ -160,8 +175,10 @@ pub async fn get_sideloader(
     email: Option<String>,
     password: Option<String>,
     extensions_behavior: ExtensionsBehavior,
+    anisette_server: &str,
 ) -> Result<Sideloader<MaxCertsCallbackBox, ExtensionsBehaviorCallbackBox>, Report> {
-    let dev_session = get_developer_session(email.clone(), password.clone()).await?;
+    let dev_session =
+        get_developer_session(email.clone(), password.clone(), anisette_server).await?;
     let storage = KeyringStorage::new(SERVICE_NAME.to_string());
     let apple_id = match email {
         Some(id) => id,

@@ -41,6 +41,7 @@ pub async fn run_sign_command(args: &SignArgs) -> Result<(), Report> {
         args.auth.email.clone(),
         args.auth.password.clone(),
         args.extensions_behavior.to_extensions_behavior(),
+        &args.auth.anisette_server,
     )
     .await?;
 
