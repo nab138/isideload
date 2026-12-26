@@ -27,7 +27,7 @@ use crate::util::plist::PlistDataExtract;
 use crate::util::storage::{SideloadingStorage, new_storage};
 
 pub const DEFAULT_ANISETTE_V3_URL: &str = "https://ani.iloader.app";
-pub const ANISETTE_STATE_KEY: &str = "ani_state_2"; // TODO: Incorporate hash of client info
+pub const ANISETTE_STATE_KEY: &str = "ani_state_3"; // TODO: Incorporate hash of client info
 
 pub struct RemoteV3AnisetteProvider {
     pub state: Option<AnisetteState>,

@@ -217,6 +217,7 @@ impl GrandSlam {
             "User-Agent",
             HeaderValue::from_str(&client_info.user_agent)?,
         );
+        headers.insert("X-Apple-Client-App-Name", HeaderValue::from_static("Xcode"));
         headers.insert(
             "X-Xcode-Version",
             HeaderValue::from_static("27.0 (27A5218g)"),
