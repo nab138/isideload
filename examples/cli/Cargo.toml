@@ -10,7 +10,7 @@ keywords = ["apple", "idevice", "ios", "sideload", "ipa"]
 categories = ["command-line-utilities"]
 
 [dependencies]
-isideload = { version = "1.0.0", path = "../../isideload" }
+isideload = { version = "1.0.1", path = "../../isideload" }
 plist = "1.10.5"
 plist-macro = "0.1.6"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
