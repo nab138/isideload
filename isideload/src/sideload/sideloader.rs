@@ -148,9 +148,9 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
         let extensions = app.bundle.app_extensions();
 
         for app_id in app_ids.iter_mut() {
-            app_id
-                .ensure_group_feature(&mut self.dev_session, &team)
-                .await?;
+            // app_id
+            //     .ensure_group_feature(&mut self.dev_session, &team)
+            //     .await?;
 
             self.dev_session
                 .assign_app_group(&team, &app_group, app_id, None)
