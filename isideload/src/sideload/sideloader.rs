@@ -148,9 +148,12 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
         let extensions = app.bundle.app_extensions();
 
         for app_id in app_ids.iter_mut() {
-            // app_id
-            //     .ensure_group_feature(&mut self.dev_session, &team)
-            //     .await?;
+            // TODO: Parse groups from entitlements and add them properly.
+            // TODO: The app group entitlement is being enabled twice right now if it is specified in the macho
+            // TODO: This works and I have more important things to do right now so I will come back to it later
+            app_id
+                .ensure_group_feature(&mut self.dev_session, &team)
+                .await?;
 
             self.dev_session
                 .assign_app_group(&team, &app_group, app_id, None)
