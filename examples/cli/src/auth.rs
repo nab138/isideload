@@ -1,5 +1,6 @@
 use clap::{Args, Subcommand};
 use isideload::{
+    anisette::remote_v3::ANISETTE_STATE_KEY,
     dev::developer_session::DeveloperSession,
     util::{keyring_storage::KeyringStorage, storage::SideloadingStorage},
 };
@@ -19,6 +20,8 @@ enum AuthAction {
     Login(LoginArgs),
     /// Log out of your Apple account
     Logout,
+    /// Reset stored anisette state (will require 2FA on next login)
+    ResetAnisette,
 }
 
 #[derive(Debug, Args)]
@@ -61,6 +64,13 @@ pub async fn run_auth_command(args: &AuthArgs) -> Result<(), Report> {
                 println!("Successfully logged out.");
             } else {
                 println!("No existing session found.");
+            }
+        }
+        AuthAction::ResetAnisette => {
+            if storage.delete(ANISETTE_STATE_KEY)? {
+                println!("Anisette state reset.");
+            } else {
+                println!("No stored anisette state found.");
             }
         }
     }
