@@ -142,13 +142,11 @@ impl GrandSlam {
         additional_headers: Option<HeaderMap>,
         retry_limit: Option<u32>,
     ) -> Result<Dictionary, Report> {
+        let headers = Self::plist_headers(&self.client_info, body, additional_headers.as_ref())?;
         let result = self
-            .post(url)?
-            .headers(
-                additional_headers
-                    .clone()
-                    .unwrap_or_else(reqwest::header::HeaderMap::new),
-            )
+            .client
+            .post(url)
+            .headers(headers)
             .body(plist_to_xml_string(body))
             .send()
             .await
@@ -195,6 +193,36 @@ impl GrandSlam {
             })?;
 
         Ok(response_plist)
+    }
+
+    // Keep the application identity scoped to the SRP password exchange.
+    // Use the owning iLoader application's name and bundle ID, not Xcode's.
+    fn plist_headers(
+        client_info: &AnisetteClientInfo,
+        body: &Dictionary,
+        additional_headers: Option<&HeaderMap>,
+    ) -> Result<HeaderMap, Report> {
+        let mut headers = Self::base_headers(client_info, false)?;
+        if let Some(extra) = additional_headers {
+            headers.extend(extra.clone());
+        }
+
+        let operation = body
+            .get("Request")
+            .and_then(plist::Value::as_dictionary)
+            .and_then(|request| request.get("o"))
+            .and_then(plist::Value::as_string);
+
+        if matches!(operation, Some("init" | "complete")) {
+            // Insert into the final map so each identity header occurs once.
+            headers.insert("X-Apple-Client-App-Name", HeaderValue::from_static("iloader"));
+            headers.insert(
+                "X-Apple-I-Client-Bundle-Id",
+                HeaderValue::from_static("me.nabdev.iloader"),
+            );
+            debug!("GrandSlam SRP request uses iLoader application identity");
+        }
+        Ok(headers)
     }
 
     fn base_headers(
@@ -292,5 +320,45 @@ impl GrandSlamErrorChecker for Dictionary {
         }
 
         Ok(self)
+    }
+}
+
+#[cfg(test)]
+mod iloader_identity_tests {
+    use super::*;
+
+    fn headers_for(operation: &str) -> HeaderMap {
+        let client_info = AnisetteClientInfo {
+            client_info: "test-client".into(),
+            user_agent: "test-agent".into(),
+        };
+        let mut request = Dictionary::new();
+        request.insert("o".into(), plist::Value::String(operation.into()));
+        let mut body = Dictionary::new();
+        body.insert("Request".into(), plist::Value::Dictionary(request));
+        let mut extra = HeaderMap::new();
+        extra.insert("Connection", HeaderValue::from_static("close"));
+        GrandSlam::plist_headers(&client_info, &body, Some(&extra)).unwrap()
+    }
+
+    #[test]
+    fn srp_uses_actual_application_identity_once() {
+        for operation in ["init", "complete"] {
+            let headers = headers_for(operation);
+            let app = headers.get_all("X-Apple-Client-App-Name");
+            let bundle = headers.get_all("X-Apple-I-Client-Bundle-Id");
+            assert_eq!(app.iter().count(), 1);
+            assert_eq!(bundle.iter().count(), 1);
+            assert_eq!(headers["X-Apple-Client-App-Name"].to_str().unwrap(), "iloader");
+            assert_eq!(headers["X-Apple-I-Client-Bundle-Id"].to_str().unwrap(), "me.nabdev.iloader");
+            assert_eq!(headers["Connection"].to_str().unwrap(), "close");
+        }
+    }
+
+    #[test]
+    fn token_request_headers_remain_unchanged() {
+        let headers = headers_for("apptokens");
+        assert_eq!(headers["X-Apple-Client-App-Name"].to_str().unwrap(), "Xcode");
+        assert_eq!(headers["X-Apple-I-Client-Bundle-Id"].to_str().unwrap(), "com.apple.dt.Xcode");
     }
 }
