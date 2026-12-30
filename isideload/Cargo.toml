@@ -3,7 +3,7 @@ name = "isideload"
 description = "Sideload iOS/iPadOS applications"
 license = "MIT"
 authors = ["Nicholas Sharp <nab@nabdev.me>"]
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 repository = "https://github.com/nab138/isideload"
 documentation = "https://docs.rs/isideload"
@@ -62,7 +62,7 @@ futures = "0.3.34"
 ws_stream_wasm = { version = "0.7.5", optional = true}
 web-time = "1"
 x509-cert = "0.2.5"
-apple-codesign-quick = "0.2.0"
+apple-codesign-quick = "0.2.1"
 # apple-codesign-quick = { git = "https://tangled.org/dadoum.zone/apple-crates" }
 regex = "1.13.2"
 

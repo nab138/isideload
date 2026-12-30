@@ -154,9 +154,9 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "apple-codesign-quick"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d2ad0018e2b53b13039497c3d2763830e775ce4e1929267c790718f9725270f"
+checksum = "1003eba3147ba9930d3913bd2c3c14385b71ac5b1f2ccbc5e973d4d852ff9f71"
 dependencies = [
  "byteorder",
  "cms 0.2.3",
@@ -1888,7 +1888,7 @@ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
 name = "isidecli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "idevice",
@@ -1909,7 +1909,7 @@ dependencies = [
 
 [[package]]
 name = "isideload"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm 0.11.1",
