@@ -1,4 +1,7 @@
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use clap::Args;
 use isideload::{dev::devices::DevicesApi, util::device::IdeviceInfo};
@@ -7,7 +10,7 @@ use rootcause::{option_ext::OptionExt, prelude::*};
 use crate::{
     auth::OptionalAuthArgs,
     sideload::ExtensionsBehaviorArg,
-    utils::{account::get_sideloader, device::get_provider},
+    utils::{account::get_sideloader, device::get_provider, zip::zip_dir},
 };
 
 #[derive(Debug, Args)]
@@ -22,7 +25,7 @@ pub(crate) struct SignArgs {
     /// Read device info (UDID and name to register the device and/or sign apps like AltStore) from a connected device. Will be read from the first connected device if no UDID is specified.
     #[arg(short = 'd', long, default_value_t = false)]
     read_device: bool,
-    /// Optional UDID of the device, used to register the device if --register-device is specified and to sign apps like AltStore which require the device UDID.
+    /// Optional UDID of the device, used to register the device if --register-device is specified and to sign apps like AltStore which require the device UDID. If --read-device is specified, this controls which device to read from.
     #[arg(short, long)]
     udid: Option<String>,
     /// Optional device name, used to register the device if --register-device is specified. Find with the `devices list` command.
@@ -34,6 +37,22 @@ pub(crate) struct SignArgs {
     /// Behavior used when an app contains sub bundles
     #[arg(short = 'x', long, value_enum, default_value_t = ExtensionsBehaviorArg::RegisterAll)]
     extensions_behavior: ExtensionsBehaviorArg,
+    #[command(flatten)]
+    output_args: OutputArgs,
+    /// Write a signed .app bundle to the output path instead of a zipped .IPA
+    #[arg(long, conflicts_with = "in_place")]
+    no_compress: bool,
+}
+
+#[derive(Debug, Args)]
+#[group(required = false, multiple = false)]
+pub(crate) struct OutputArgs {
+    /// Name/path to write the signed IPA to. If not specified, defaults to <app>-signed.ipa in the same directory as the input.
+    #[arg(short, long)]
+    output: Option<String>,
+    /// Overwrite the existing, unsigned IPA with the signed file.
+    #[arg(short, long)]
+    in_place: bool,
 }
 
 pub async fn run_sign_command(args: &SignArgs) -> Result<(), Report> {
@@ -75,7 +94,7 @@ pub async fn run_sign_command(args: &SignArgs) -> Result<(), Report> {
         })
         .transpose()?;
 
-    sideloader
+    let (signed_path, _) = sideloader
         .sign_app(
             PathBuf::from(&args.ipa_path),
             None,
@@ -85,7 +104,55 @@ pub async fn run_sign_command(args: &SignArgs) -> Result<(), Report> {
         )
         .await?;
 
-    println!("App signed successfully");
+    let output_path = if let Some(output) = &args.output_args.output {
+        let mut output_path = PathBuf::from(output);
+        let ipa_path = PathBuf::from(&args.ipa_path);
+        if output_path.is_dir() {
+            output_path.push(format!(
+                "{}-signed.ipa",
+                ipa_path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .ok_or_report()?
+            ));
+        }
+        output_path
+    } else if args.output_args.in_place {
+        PathBuf::from(&args.ipa_path)
+    } else {
+        let mut output_path = PathBuf::from(&args.ipa_path);
+        output_path.set_file_name(format!(
+            "{}-signed.ipa",
+            output_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or_report()?
+        ));
+        output_path
+    };
+
+    if args.no_compress {
+        fs::rename(&signed_path, &output_path)
+            .context("Failed to move signed .app to output path")?;
+    } else {
+        let extracted_ipa_path = signed_path
+            .parent()
+            .filter(|parent| {
+                parent
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("Payload"))
+            })
+            .and_then(Path::parent)
+            .ok_or_report()
+            .context(format!(
+                "Could not locate extracted IPA root for {}",
+                signed_path.display()
+            ))?;
+
+        zip_dir(extracted_ipa_path, &output_path).context("Failed to zip into .IPA")?;
+    }
+
+    println!("Signed app written to {}", output_path.display());
 
     Ok(())
 }

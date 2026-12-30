@@ -1,12 +1,21 @@
-use std::io::Write;
+use std::{
+    env,
+    fs::{self, File},
+    io::{self, Write},
+    path::PathBuf,
+};
 
 use clap::{Args, Subcommand};
 use idevice::{
     IdeviceService, house_arrest::HouseArrestClient, installation_proxy::InstallationProxyClient,
     provider::IdeviceProvider, usbmuxd::UsbmuxdAddr,
 };
-use isideload::util::{device::IdeviceInfo, keyring_storage::KeyringStorage};
+use isideload::{
+    sideload::install::install_app,
+    util::{device::IdeviceInfo, keyring_storage::KeyringStorage},
+};
 use rootcause::{option_ext::OptionExt, prelude::*};
+use zip::ZipArchive;
 
 use crate::utils::{
     account::SERVICE_NAME,
@@ -30,7 +39,18 @@ enum DeviceAction {
     List,
     /// Pairing file (RPPairing and Lockdown) management for connected devices
     Pair(PairArgs),
+    /// Install a **SIGNED** .IPA to a device
+    Install(InstallArgs),
 }
+#[derive(Debug, Args)]
+pub(crate) struct InstallArgs {
+    /// Optional UDID of the device to interact with. If not specified, the first connected device will be used.
+    #[arg(short, long)]
+    udid: Option<String>,
+    /// Path to the .IPA file or .app bundle to install.
+    ipa_path: String,
+}
+
 #[derive(Debug, Args)]
 pub(crate) struct PairArgs {
     /// Optional UDID of the device to interact with. If not specified, the first connected device will be used.
@@ -159,6 +179,63 @@ pub async fn run_device_command(args: &DeviceArgs) -> Result<(), Report> {
                     }
                 }
             }
+        }
+        DeviceAction::Install(args) => {
+            let provider = get_provider(args.udid.clone()).await?;
+            let ipa_path = PathBuf::from(&args.ipa_path);
+            let app_path = if ipa_path.is_dir() {
+                ipa_path
+            } else {
+                let temp_dir = env::temp_dir();
+                let temp_path = temp_dir.join(
+                    ipa_path
+                        .file_name()
+                        .ok_or_report()?
+                        .to_string_lossy()
+                        .to_string()
+                        + "_extracted",
+                );
+                if temp_path.exists() {
+                    fs::remove_dir_all(&temp_path)
+                        .context("Failed to remove existing temporary directory")?;
+                }
+                fs::create_dir_all(&temp_path).context("Failed to create temporary directory")?;
+
+                let file = File::open(&ipa_path).context("Failed to open application archive")?;
+                let mut archive =
+                    ZipArchive::new(file).context("Failed to open application archive")?;
+
+                archive
+                    .extract(&temp_path)
+                    .context("Failed to extract application archive")?;
+
+                let payload_folder = temp_path.join("Payload");
+                if !payload_folder.exists() || !payload_folder.is_dir() {
+                    bail!("Payload directory not found in IPA");
+                }
+
+                let app_dirs: Vec<_> = fs::read_dir(&payload_folder)
+                    .context("Failed to read Payload directory")?
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false))
+                    .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "app"))
+                    .collect();
+
+                if app_dirs.len() == 1 {
+                    app_dirs[0].path()
+                } else if app_dirs.is_empty() {
+                    bail!("No .app directory found in Payload",);
+                } else {
+                    bail!("Multiple .app directories found in Payload",);
+                }
+            };
+            install_app(&provider, &app_path, |progress| {
+                print!("\rInstalling: {}%", progress);
+                io::stdout().flush().unwrap();
+            })
+            .await?;
+            println!();
+            println!("App installed successfully");
         }
     }
 
