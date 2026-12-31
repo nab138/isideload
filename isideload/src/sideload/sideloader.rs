@@ -1,51 +1,54 @@
 use crate::{
     dev::{
         app_groups::AppGroupsApi,
-        app_ids::{AppIdsApi, Profile},
+        app_ids::AppIdsApi,
         developer_session::DeveloperSession,
         device_type::DeveloperDeviceType,
         devices::DevicesApi,
         teams::{DeveloperTeam, TeamsApi},
+        v1::capabilities::CapabilitiesApi,
     },
     sideload::{
         TeamSelection,
         application::{Application, SpecialApp},
-        builder::MaxCertsBehavior,
-        bundle::Bundle,
+        builder::{ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior},
         cert_identity::CertificateIdentity,
+        bundle::Bundle,
+        entitlements::get_entitlements,
         sign,
     },
-    util::{callbacks::MaxCertsCallback, device::IdeviceInfo, storage::SideloadingStorage},
+    util::{
+        callbacks::{ExtensionsBehaviorCallback, MaxCertsCallback},
+        device::IdeviceInfo,
+        storage::SideloadingStorage,
+    },
 };
 
-use std::path::PathBuf;
-
-use apple_codesign_quick::ProvisioningProfile;
-use idevice::{
-    IdeviceService,
-    provider::IdeviceProvider,
-    services::companion_proxy::CompanionProxy,
-};
-use plist::Dictionary;
+use apple_codesign_quick::{BundleInputs, macho};
+use idevice::provider::IdeviceProvider;
+#[cfg(feature = "install")]
+use idevice::{IdeviceService, services::companion_proxy::CompanionProxy};
 use rootcause::{option_ext::OptionExt, prelude::*};
-use tracing::info;
+use std::{collections::BTreeMap, path::PathBuf};
+use tracing::{info, warn};
 
-pub struct Sideloader<C: MaxCertsCallback> {
+pub struct Sideloader<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> {
     team_selection: TeamSelection,
     storage: Box<dyn SideloadingStorage>,
     dev_session: DeveloperSession,
     machine_name: String,
     apple_email: String,
     max_certs_behavior: MaxCertsBehavior<C>,
-    //extensions_behavior: ExtensionsBehavior,
+    extensions_behavior: ExtensionsBehaviorSelection<E>,
     delete_app_after_install: bool,
     team: Option<DeveloperTeam>,
 }
 
-impl<C: MaxCertsCallback> Sideloader<C> {
+impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
     /// Construct a new `Sideloader` instance with the provided configuration
     ///
     /// See [`crate::sideload::SideloaderBuilder`] for more details and a more convenient way to construct a `Sideloader`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         dev_session: DeveloperSession,
         apple_email: String,
@@ -53,7 +56,7 @@ impl<C: MaxCertsCallback> Sideloader<C> {
         max_certs_behavior: MaxCertsBehavior<C>,
         machine_name: String,
         storage: Box<dyn SideloadingStorage>,
-        //extensions_behavior: ExtensionsBehavior,
+        extensions_behavior: ExtensionsBehaviorSelection<E>,
         delete_app_after_install: bool,
     ) -> Self {
         Sideloader {
@@ -63,20 +66,22 @@ impl<C: MaxCertsCallback> Sideloader<C> {
             machine_name,
             apple_email,
             max_certs_behavior,
-            //extensions_behavior,
+            extensions_behavior,
             delete_app_after_install,
             team: None,
         }
     }
 
     /// Sign the app at the provided path and return the path to the signed app bundle (in a temp dir). To sign and install, see [`Self::install_app`].
+    /// `pairing_file` is the optional pairing file to be encrypted and placed in the bundle if installing AltStore.
+    /// `device_udid` is the optional device UDID to be used for AltStore pairing file injection.
     pub async fn sign_app<F, Fut>(
         &mut self,
         app_path: PathBuf,
         team: Option<DeveloperTeam>,
-        // this will be replaced with proper entitlement handling later
-        increased_memory_limit: bool,
         progress_callback: Option<F>,
+        pairing_file: Option<&[u8]>,
+        device_udid: Option<&str>,
     ) -> Result<(PathBuf, Option<SpecialApp>), Report>
     where
         F: Fn(f32) -> Fut,
@@ -110,11 +115,12 @@ impl<C: MaxCertsCallback> Sideloader<C> {
         app.update_bundle_id(&main_bundle_id, &main_app_id_str)?;
         let watch_bundle_ids = app.watch_bundle_ids();
 
+        let extensions_behavior = self
+            .extensions_behavior
+            .behavior(app.bundle.app_extensions())
+            .await?;
         let mut app_ids = app
-            .register_app_ids(
-                /*&self.extensions_behavior, */ &mut self.dev_session,
-                &team,
-            )
+            .register_app_ids(&extensions_behavior, &mut self.dev_session, &team)
             .await?;
         let main_app_id = match app_ids
             .iter()
@@ -144,11 +150,13 @@ impl<C: MaxCertsCallback> Sideloader<C> {
             .ensure_app_group(&team, &main_app_name, &group_identifier, None)
             .await?;
 
-        for app_id in app_ids.iter_mut() {
-            if watch_bundle_ids.contains(&app_id.identifier) {
-                continue;
-            }
+        let extensions = app.bundle.app_extensions();
 
+        for app_id in app_ids.iter_mut() {
+            if watch_bundle_ids.contains(&app_id.identifier) { continue; }
+            // TODO: Parse groups from entitlements and add them properly.
+            // TODO: The app group entitlement is being enabled twice right now if it is specified in the macho
+            // TODO: This works and I have more important things to do right now so I will come back to it later
             app_id
                 .ensure_group_feature(&mut self.dev_session, &team)
                 .await?;
@@ -157,10 +165,24 @@ impl<C: MaxCertsCallback> Sideloader<C> {
                 .assign_app_group(&team, &app_group, app_id, None)
                 .await?;
 
-            if increased_memory_limit {
-                self.dev_session
-                    .add_increased_memory_limit(&team, app_id)
-                    .await?;
+            let macho = if app_id.identifier == main_app_id.identifier {
+                app.bundle.executable()
+            } else {
+                extensions
+                    .iter()
+                    .find(|b| b.bundle_identifier() == Some(&app_id.identifier))
+                    .ok_or_report()?
+                    .executable()
+            }
+            .ok_or_report()?;
+            if let Ok(e) = macho::read_macho_entitlements(&macho) {
+                if let Some(e) = e {
+                    self.dev_session
+                        .v1_apply_capabilities_for_entitlements(&team, app_id, &e)
+                        .await?;
+                }
+            } else {
+                warn!("Failed to read entitlements from {}", app_id.identifier);
             }
         }
 
@@ -170,42 +192,44 @@ impl<C: MaxCertsCallback> Sideloader<C> {
 
         info!("App IDs configured");
 
-        app.apply_special_app_behavior(&special, &group_identifier, &cert_identity)
-            .await
-            .context("Failed to modify app bundle")?;
+        app.apply_special_app_behavior(
+            &special,
+            &group_identifier,
+            &cert_identity,
+            pairing_file,
+            device_udid,
+        )
+        .await
+        .context("Failed to modify app bundle")?;
 
         let main_provisioning_profile = self
             .dev_session
             .download_team_provisioning_profile(&team, &main_app_id, None)
             .await?;
 
-        let mut provisioning_profiles: Vec<(String, Profile, Dictionary)> = Vec::new();
-
-        for id in app_ids
-            .into_iter()
-            .filter(|id| id.identifier != main_app_id.identifier)
-        {
-            let bundle_id = id.identifier.clone();
-
-            let profile_device_type = if watch_bundle_ids.contains(&bundle_id) {
-                Some(DeveloperDeviceType::Watchos)
+        let mut provisioning_profiles: BTreeMap<PathBuf, BundleInputs> = BTreeMap::new();
+        let bundles = app.bundle.collect_app_id_bundles();
+        for bundle in bundles {
+            let bundle_id = bundle.bundle_identifier().ok_or_report()?;
+            let is_watch = watch_bundle_ids.contains(bundle_id);
+            let reuse_main = !is_watch && matches!(extensions_behavior, ExtensionsBehavior::ReuseMain);
+            let profile = if bundle_id == main_app_id.identifier || reuse_main {
+                main_provisioning_profile.clone()
             } else {
-                None
+                let id = app_ids.iter().find(|id| id.identifier == bundle_id).ok_or_report()?;
+                self.dev_session.download_team_provisioning_profile(
+                    &team, id, if is_watch { Some(DeveloperDeviceType::Watchos) } else { None }
+                ).await.context(format!("Failed to download provisioning profile for {}", bundle_id))?
             };
-
-            let profile = self
-                .dev_session
-                .download_team_provisioning_profile(&team, &id, profile_device_type)
-                .await
-                .context(format!(
-                    "Failed to download provisioning profile for {}",
-                    bundle_id
-                ))?;
-
-            let parsed_profile = ProvisioningProfile::parse(profile.encoded_profile.as_ref())?;
-            let entitlements = parsed_profile.entitlements().clone();
-
-            provisioning_profiles.push((bundle_id, profile, entitlements));
+            let entitlements = if reuse_main {
+                get_entitlements(&team.team_id, &app.bundle, &profile)?
+            } else {
+                get_entitlements(&team.team_id, bundle, &profile)?
+            };
+            provisioning_profiles.insert(
+                bundle.bundle_dir.strip_prefix(&app.bundle.bundle_dir)?.to_path_buf(),
+                BundleInputs { entitlements, profile: Some(profile.encoded_profile.as_ref().to_vec()) },
+            );
         }
 
         if let Some(callback) = &progress_callback {
@@ -224,9 +248,7 @@ impl<C: MaxCertsCallback> Sideloader<C> {
             &mut app,
             &cert_identity,
             &main_provisioning_profile,
-            &provisioning_profiles,
-            &special,
-            &team,
+            provisioning_profiles,
             progress_callback,
         )
         .await
@@ -240,13 +262,14 @@ impl<C: MaxCertsCallback> Sideloader<C> {
     #[cfg(feature = "install")]
     /// Sign and install an app to a device.
     /// This is more intended to be a helper function for simple use cases, for more complex scenarios you should call `sign_app` and `install_app` separately.
+    /// `pairing_file` is the optional pairing file to be encrypted and placed in the bundle if installing AltStore.
+    /// `device_udid` is the optional device UDID to be used for AltStore pairing file injection.
     pub async fn install_app<F, Fut>(
         &mut self,
         device_provider: &impl IdeviceProvider,
         app_path: PathBuf,
-        // this is gross but will be replaced with proper entitlement handling later
-        increased_memory_limit: bool,
         progress_callback: Option<F>,
+        pairing_file: Option<&[u8]>,
     ) -> Result<Option<SpecialApp>, Report>
     where
         F: Fn(f32) -> Fut,
@@ -259,6 +282,10 @@ impl<C: MaxCertsCallback> Sideloader<C> {
             .ensure_device_registered(&team, &device_info.name, &device_info.udid, None)
             .await?;
 
+        let app = Application::new(app_path.clone())?;
+        let has_watch = !app.bundle.watch_apps().is_empty();
+        let app_path = app.bundle.bundle_dir.clone();
+        if has_watch {
         let mut provisioning_companion_proxy = CompanionProxy::connect(device_provider)
             .await
             .context("Failed to connect to Apple Watch companion proxy")?;
@@ -289,12 +316,15 @@ impl<C: MaxCertsCallback> Sideloader<C> {
 
         drop(provisioning_companion_proxy);
 
+        }
+
         let (signed_app_path, special_app) = self
             .sign_app(
                 app_path,
                 Some(team),
-                increased_memory_limit,
                 progress_callback,
+                pairing_file,
+                Some(&device_info.udid),
             )
             .await?;
 
