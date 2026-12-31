@@ -1,0 +1,32 @@
+name: Watch reconciliation audit
+on:
+  push:
+    branches: ['staging/watch-pr22-reconcile-20261231']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Inspect upstream merge
+        shell: bash
+        run: |
+          git fetch https://github.com/nab138/isideload.git main
+          git config user.name "Reconciliation audit"
+          git config user.email "audit@example.invalid"
+          git merge --no-commit --no-ff FETCH_HEAD || true
+          git status --short
+          git diff --name-only --diff-filter=U
+          git diff --cc
+          mkdir -p /tmp/watch-audit
+          git diff --cc > /tmp/watch-audit/conflicts.diff
+          git status --short > /tmp/watch-audit/status.txt
+          git rev-parse FETCH_HEAD > /tmp/watch-audit/upstream.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: watch-merge-conflicts
+          path: /tmp/watch-audit/
