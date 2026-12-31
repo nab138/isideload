@@ -25,6 +25,7 @@ jobs:
           for f in isideload/Cargo.toml isideload/src/sideload/{application,bundle,sideloader,sign}.rs; do
             git checkout HEAD -- "$f"
           done
+          git restore --source=HEAD --staged --worktree -- .github/workflows
           test -z "$(git diff --name-only --diff-filter=U)"
           if test -f .git/MERGE_HEAD; then
             git commit -m "Merge upstream main with reconciled Watch support"
