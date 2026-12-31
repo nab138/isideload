@@ -16,14 +16,18 @@ use rootcause::prelude::*;
 use serde::Deserialize;
 use tracing::{debug, info, warn};
 
-use crate::anisette::remote_v3::{state::AnisetteState, websocket::WsMessage};
+use crate::anisette::remote_v3::websocket::AppWebSocket;
 use crate::anisette::{AnisetteClientInfo, AnisetteData, AnisetteProvider};
+use crate::anisette::{
+    AnisetteDataResponse,
+    remote_v3::{state::AnisetteState, websocket::WsMessage},
+};
 use crate::auth::grandslam::GrandSlam;
 use crate::util::plist::PlistDataExtract;
 use crate::util::storage::{SideloadingStorage, new_storage};
-use crate::{SideloadError, anisette::remote_v3::websocket::AppWebSocket};
 
-pub const DEFAULT_ANISETTE_V3_URL: &str = "https://ani.stikstore.app";
+pub const DEFAULT_ANISETTE_V3_URL: &str = "https://ani.iloader.app";
+pub const ANISETTE_STATE_KEY: &str = "ani_state_3"; // TODO: Incorporate hash of client info
 
 pub struct RemoteV3AnisetteProvider {
     pub state: Option<AnisetteState>,
@@ -32,6 +36,7 @@ pub struct RemoteV3AnisetteProvider {
     serial_number: String,
     client: reqwest_middleware::ClientWithMiddleware,
     websocket_proxy: Option<String>,
+    client_info_override: Option<AnisetteClientInfo>,
 }
 
 impl RemoteV3AnisetteProvider {
@@ -53,6 +58,12 @@ impl RemoteV3AnisetteProvider {
             serial_number,
             client: Self::build_reqwest_client(None)?,
             websocket_proxy: None,
+            client_info_override: Some(AnisetteClientInfo {
+                    client_info:
+                        "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+                            .to_string(),
+                    user_agent: "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0".to_string(),
+                }),
         })
     }
 
@@ -80,7 +91,7 @@ impl RemoteV3AnisetteProvider {
         }
     }
 
-    pub fn default() -> Result<Self, Report> {
+    pub fn default_provider() -> Result<Self, Report> {
         Self::new(
             DEFAULT_ANISETTE_V3_URL,
             Box::new(new_storage()),
@@ -98,8 +109,20 @@ impl RemoteV3AnisetteProvider {
         self
     }
 
+    /// Set the serial number of the fake Mac. This doesn't affect much but it does show up in the user's apple id settings.
     pub fn set_serial_number(mut self, serial_number: String) -> RemoteV3AnisetteProvider {
         self.serial_number = serial_number;
+        self
+    }
+
+    /// Provide a custom client info string to use for anisette requests.
+    /// If you supply None, the client info from the anisette server will be used instead.
+    /// The client info is hardcoded by default because the current anisette server's client info is outdated.
+    pub fn set_client_info_override(
+        mut self,
+        client_info_override: Option<AnisetteClientInfo>,
+    ) -> RemoteV3AnisetteProvider {
+        self.client_info_override = client_info_override;
         self
     }
 }
@@ -107,28 +130,70 @@ impl RemoteV3AnisetteProvider {
 #[cfg_attr(feature = "wasm", async_trait::async_trait(?Send))]
 #[cfg_attr(not(feature = "wasm"), async_trait::async_trait)]
 impl AnisetteProvider for RemoteV3AnisetteProvider {
-    async fn get_anisette_data(&self) -> Result<AnisetteData, Report> {
-        let state = self
-            .state
-            .as_ref()
-            .ok_or(SideloadError::AnisetteNotProvisioned)?;
-        let adi_pb = state
-            .adi_pb
-            .as_ref()
-            .ok_or(SideloadError::AnisetteNotProvisioned)?;
+    async fn get_anisette_data(&self) -> Result<AnisetteDataResponse, Report> {
+        self.fetch_headers(None).await
+    }
+
+    async fn resync(&self, sim: &str) -> Result<AnisetteDataResponse, Report> {
+        self.fetch_headers(Some(sim)).await
+    }
+
+    async fn get_client_info(&self) -> Result<AnisetteClientInfo, Report> {
+        if let Some(client_info_override) = self.client_info_override.as_ref() {
+            return Ok(client_info_override.clone());
+        }
+        let info = self
+            .client
+            .get(format!("{}/v3/client_info", self.url))
+            .send()
+            .await
+            .context("Failed to request /v3/client_info from anisette server")?
+            .error_for_status()
+            .context("anisette server returned an error for /v3/client_info")?
+            .json::<AnisetteClientInfo>()
+            .await
+            .context("Failed to parse /v3/client_info response")?;
+        Ok(info)
+    }
+
+    async fn provision(&mut self, gs: &Arc<GrandSlam>, force_reset: bool) -> Result<(), Report> {
+        self.get_client_info().await?;
+        self.get_state(gs, force_reset).await?;
+        Ok(())
+    }
+
+    fn reset_anisette_state(&self) -> Result<bool, Report> {
+        self.storage.delete(ANISETTE_STATE_KEY)
+    }
+}
+
+impl RemoteV3AnisetteProvider {
+    async fn fetch_headers(&self, sim: Option<&str>) -> Result<AnisetteDataResponse, Report> {
+        let Some(state) = self.state.as_ref() else {
+            return Ok(AnisetteDataResponse::NeedsProvisioning);
+        };
+
+        let Some(adi_pb) = state.adi_pb.as_ref() else {
+            return Ok(AnisetteDataResponse::NeedsProvisioning);
+        };
+
         let client_info = self.get_client_info().await?;
+
+        let mut body = serde_json::json!({
+            "identifier": BASE64_STANDARD.encode(state.keychain_identifier),
+            "adi_pb": BASE64_STANDARD.encode(adi_pb),
+        });
+        if let Some(sim) = sim {
+            body["sim"] = serde_json::Value::String(sim.to_string());
+            body["device_id"] = serde_json::Value::String(state.get_device_id());
+            body["md_lu"] = serde_json::Value::String(hex::encode(state.get_md_lu()));
+        }
 
         let headers = self
             .client
             .post(format!("{}/v3/get_headers", self.url))
             .header(CONTENT_TYPE, "application/json")
-            .body(
-                serde_json::json!({
-                "identifier": BASE64_STANDARD.encode(state.keychain_identifier),
-                "adi_pb": BASE64_STANDARD.encode(adi_pb)
-                })
-                .to_string(),
-            )
+            .body(body.to_string())
             .send()
             .await?
             .error_for_status()?
@@ -140,53 +205,35 @@ impl AnisetteProvider for RemoteV3AnisetteProvider {
                 machine_id,
                 one_time_password,
                 routing_info,
-            } => {
-                let data = AnisetteData {
-                    machine_id,
-                    one_time_password,
-                    routing_info,
-                    _device_description: client_info.client_info.clone(),
-                    device_unique_identifier: state.get_device_id(),
-                    _local_user_id: hex::encode(state.get_md_lu()),
-                    generated_at: SystemTime::now(),
-                };
-
-                Ok(data)
-            }
+            } => Ok(AnisetteDataResponse::Data(AnisetteData {
+                machine_id,
+                one_time_password,
+                routing_info,
+                _device_description: client_info.client_info.clone(),
+                device_unique_identifier: state.get_device_id(),
+                _local_user_id: hex::encode(state.get_md_lu()),
+                generated_at: SystemTime::now(),
+            })),
             AnisetteHeaders::GetHeadersError { message } => {
+                if message.contains("-45061") {
+                    warn!("Server says anisette not provisioned");
+                    return Ok(AnisetteDataResponse::IncorrectlyProvisioned);
+                }
                 Err(report!("Failed to get anisette headers").attach(message))
             }
         }
     }
 
-    async fn get_client_info(&self) -> Result<AnisetteClientInfo, Report> {
-        Ok(AnisetteClientInfo {
-            client_info:
-                "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-                    .to_string(),
-            user_agent: "akd/1.0 CFNetwork/808.1.4".to_string(),
-        })
-    }
-
-    fn needs_provisioning(&self) -> Result<bool, Report> {
-        if let Some(state) = &self.state {
-            Ok(!state.is_provisioned())
-        } else {
-            Ok(true)
-        }
-    }
-
-    async fn provision(&mut self, gs: Arc<GrandSlam>) -> Result<(), Report> {
-        self.get_client_info().await?;
-        self.get_state(gs).await?;
-        Ok(())
-    }
-}
-
-impl RemoteV3AnisetteProvider {
-    async fn get_state(&mut self, gs: Arc<GrandSlam>) -> Result<&mut AnisetteState, Report> {
-        if self.state.is_none() {
-            if let Ok(Some(state)) = &self.storage.retrieve_data("anisette_state") {
+    async fn get_state(
+        &mut self,
+        gs: &Arc<GrandSlam>,
+        force_reset: bool,
+    ) -> Result<&mut AnisetteState, Report> {
+        if force_reset {
+            warn!("Resetting anisette state");
+            self.state = Some(AnisetteState::new());
+        } else if self.state.is_none() {
+            if let Ok(Some(state)) = &self.storage.retrieve_data(ANISETTE_STATE_KEY) {
                 if let Ok(state) = plist::from_bytes(state) {
                     info!("Loaded existing anisette state");
                     self.state = Some(state);
@@ -211,7 +258,7 @@ impl RemoteV3AnisetteProvider {
         let mut writer = std::io::BufWriter::new(buf);
         plist::to_writer_xml(&mut writer, &state)?;
         self.storage
-            .store_data("anisette_state", &writer.into_inner()?)?;
+            .store_data(ANISETTE_STATE_KEY, &writer.into_inner()?)?;
 
         Ok(state)
     }
@@ -243,7 +290,7 @@ impl RemoteV3AnisetteProvider {
     }
     async fn provision(
         state: &mut AnisetteState,
-        gs: Arc<GrandSlam>,
+        gs: &Arc<GrandSlam>,
         url: &str,
         proxy_url: Option<&str>,
     ) -> Result<(), Report> {
@@ -266,7 +313,7 @@ impl RemoteV3AnisetteProvider {
         // .context("Failed to connect to provisioning socket")?
         // .context("Failed to connect to provisioning socket")?;
 
-        let mut ws = AppWebSocket::connect(&websocket_url, proxy_url.as_deref())
+        let mut ws = AppWebSocket::connect(&websocket_url, proxy_url)
             .await
             .context("Failed to connect to provisioning socket")?;
 
@@ -290,8 +337,7 @@ impl RemoteV3AnisetteProvider {
                         serde_json::json!({
                             "identifier": BASE64_STANDARD.encode(state.keychain_identifier),
                         })
-                        .to_string()
-                        .into(),
+                        .to_string(),
                     )
                     .await
                     .context("Failed to send identifier")?;
@@ -320,8 +366,7 @@ impl RemoteV3AnisetteProvider {
                         serde_json::json!({
                             "spim": spim,
                         })
-                        .to_string()
-                        .into(),
+                        .to_string(),
                     )
                     .await
                     .context("Failed to send start provisioning data")?;
@@ -353,8 +398,7 @@ impl RemoteV3AnisetteProvider {
                                 .get_str("tk")
                                 .context("End provisioning response missing tk")?,
                         })
-                        .to_string()
-                        .into(),
+                        .to_string(),
                     )
                     .await
                     .context("Failed to send start provisioning data")?;

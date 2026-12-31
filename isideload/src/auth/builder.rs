@@ -84,7 +84,7 @@ impl AppleAccountBuilder {
         let anisette_generator = match self.anisette_generator {
             Some(generator) => generator,
             None => {
-                let provider = RemoteV3AnisetteProvider::default()?;
+                let provider = RemoteV3AnisetteProvider::default_provider()?;
                 AnisetteDataGenerator::new(Arc::new(RwLock::new(provider)))
             }
         };

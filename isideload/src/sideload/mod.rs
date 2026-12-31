@@ -9,3 +9,4 @@ pub mod sign;
 #[cfg(feature = "install")]
 pub mod watch_install;
 pub use builder::{SideloaderBuilder, TeamSelection};
+pub mod entitlements;

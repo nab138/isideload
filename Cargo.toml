@@ -1,4 +1,4 @@
 [workspace]
 resolver = "2"
-members = ["examples/minimal","isideload"]
+members = ["examples/minimal","examples/cli","isideload"]
 default-members = ["isideload"]

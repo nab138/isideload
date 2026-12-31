@@ -7,7 +7,7 @@ use isideload::{
         teams::DeveloperTeam,
     },
     sideload::{SideloaderBuilder, TeamSelection, builder::MaxCertsBehavior},
-    util::keyring_storage::KeyringStorage,
+    util::{callbacks::ExtensionsBehaviorCallbackBox, keyring_storage::KeyringStorage},
 };
 use std::{env, path::PathBuf};
 
@@ -16,6 +16,7 @@ use tracing_subscriber::FmtSubscriber;
 
 #[tokio::main]
 async fn main() {
+    #[allow(deprecated)]
     rustls::crypto::ring::default_provider()
         .install_default()
         .expect("Failed to install rustls crypto provider");
@@ -76,7 +77,7 @@ async fn main() {
             println!(
                 "Or, select one of these numbers to receive the code instead. (Type \"p<id>\" to select, e.g. \"p1\"):"
             );
-            for (_, n) in other_numbers.iter().enumerate() {
+            for n in other_numbers.iter() {
                 println!("ID {}: {}", n.id, n.number_with_dial_code);
             }
         }
@@ -107,7 +108,7 @@ async fn main() {
 
     let account = AppleAccount::builder(apple_id)
         .anisette_provider(
-            RemoteV3AnisetteProvider::default()
+            RemoteV3AnisetteProvider::default_provider()
                 .unwrap()
                 .set_serial_number("2".to_string()),
         )
@@ -185,19 +186,22 @@ async fn main() {
         ))
     };
 
-    let mut sideloader = SideloaderBuilder::new(dev_session, apple_id.to_string())
-        .team_selection(TeamSelection::PromptOnce(team_selection_prompt))
-        .max_certs_behavior(MaxCertsBehavior::Prompt(cert_selection_prompt))
-        .storage(Box::new(KeyringStorage::new("minimal".to_string())))
-        .machine_name("isideload-minimal".to_string())
-        .build();
+    let mut sideloader = SideloaderBuilder::<_, ExtensionsBehaviorCallbackBox>::new(
+        dev_session,
+        apple_id.to_string(),
+    )
+    .team_selection(TeamSelection::PromptOnce(team_selection_prompt))
+    .max_certs_behavior(MaxCertsBehavior::Prompt(cert_selection_prompt))
+    .storage(Box::new(KeyringStorage::new("minimal".to_string())))
+    .machine_name("isideload-minimal".to_string())
+    .build();
 
     let result = sideloader
         .install_app(
             &provider,
             app_path,
-            true,
             None::<fn(f32) -> std::future::Ready<()>>,
+            None,
         )
         .await;
     match result {

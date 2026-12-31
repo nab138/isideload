@@ -1,16 +1,16 @@
-use std::sync::Arc;
-
 use plist::Dictionary;
 use plist_macro::{plist, plist_to_xml_string};
 use reqwest::header::{HeaderMap, HeaderValue};
-use rootcause::prelude::*;
+use rootcause::{option_ext::OptionExt, prelude::*};
 use serde::de::DeserializeOwned;
-use tracing::{error, warn};
+use std::sync::Arc;
+use tokio::sync::RwLock;
+use tracing::{debug, error, warn};
 use uuid::Uuid;
 
 use crate::{
     SideloadError,
-    anisette::AnisetteDataGenerator,
+    anisette::{AnisetteDataGenerator, AnisetteProvider},
     auth::{
         apple_account::{AppToken, AppleAccount},
         grandslam::GrandSlam,
@@ -27,8 +27,8 @@ pub use super::teams::*;
 
 #[derive(Clone)]
 pub struct DeveloperSession {
-    token: AppToken,
-    adsid: String,
+    pub token: AppToken,
+    pub adsid: String,
     client: Arc<GrandSlam>,
     anisette_generator: AnisetteDataGenerator,
 }
@@ -87,6 +87,98 @@ impl DeveloperSession {
         self.client.clone()
     }
 
+    pub async fn v1_headers(&mut self) -> Result<HeaderMap, Report> {
+        let mut headers = self
+            .get_headers()
+            .await
+            .context("Failed to get anisette headers")?;
+        headers.insert(
+            "Content-Type",
+            HeaderValue::from_static("application/vnd.api+json"),
+        );
+        headers.insert(
+            "Accept",
+            HeaderValue::from_static("application/vnd.api+json"),
+        );
+        Ok(headers)
+    }
+
+    pub async fn v1_patch(
+        &mut self,
+        url: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, Report> {
+        let headers = self.v1_headers().await?;
+        let response = self
+            .get_grandslam_client()
+            .patch(url)?
+            .headers(headers)
+            .json(&body)
+            .send()
+            .await?
+            .text()
+            .await
+            .context("Failed to read v1 developer response text")?;
+
+        let json: serde_json::Value = serde_json::from_str(&response)?;
+
+        Self::check_v1_errors(&json)?;
+
+        Ok(json)
+    }
+
+    pub async fn v1_get(
+        &mut self,
+        url: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, Report> {
+        let mut headers = self.v1_headers().await?;
+        headers.insert("X-HTTP-Method-Override", HeaderValue::from_static("GET"));
+        let response = self
+            .get_grandslam_client()
+            .post(url)?
+            .headers(headers)
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await
+            .context("Failed to read v1 developer response text")?;
+
+        debug!("V1 response ({}): {}", url, response);
+
+        let json: serde_json::Value = serde_json::from_str(&response)?;
+
+        Self::check_v1_errors(&json)?;
+
+        Ok(json)
+    }
+
+    fn check_v1_errors(json: &serde_json::Value) -> Result<(), Report> {
+        if let Some(errors) = json.get("errors") {
+            if let Some(error) = errors.get(0) {
+                let code = error
+                    .get("resultCode")
+                    .ok_or_report()?
+                    .as_i64()
+                    .ok_or_report()?;
+                let detail = error
+                    .get("detail")
+                    .or(error.get("title"))
+                    .and_then(|e| e.as_str())
+                    .unwrap_or("Unknown V1 error");
+                Err(SideloadError::DeveloperError(code, detail.to_string()))?
+            } else {
+                warn!(
+                    "Recieved error from V1 API but it was not an array! {:?}",
+                    errors
+                );
+            }
+        }
+        Ok(())
+    }
+
     async fn send_dev_request_internal(
         &mut self,
         url: &str,
@@ -101,7 +193,7 @@ impl DeveloperSession {
             "userLocale": ["en_US"],
         });
 
-        let body = base.into_iter().chain(body.into_iter()).collect();
+        let body = base.into_iter().chain(body).collect();
 
         let text = self
             .client
@@ -184,5 +276,9 @@ impl DeveloperSession {
         }
 
         Ok(dict)
+    }
+
+    pub fn get_anisette_provider(&self) -> Arc<RwLock<dyn AnisetteProvider + Send + Sync>> {
+        self.anisette_generator.get_provider()
     }
 }

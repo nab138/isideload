@@ -4,11 +4,16 @@ use rootcause::prelude::*;
 pub struct IdeviceInfo {
     pub name: String,
     pub udid: String,
+    pub version: String,
 }
 
 impl IdeviceInfo {
-    pub fn new(name: String, udid: String) -> Self {
-        Self { name, udid }
+    pub fn new(name: String, udid: String, version: String) -> Self {
+        Self {
+            name,
+            udid,
+            version,
+        }
     }
 
     pub async fn from_device(device: &impl IdeviceProvider) -> Result<Self, Report> {
@@ -39,6 +44,14 @@ impl IdeviceInfo {
             .ok_or_else(|| report!("Device UDID is not a string"))?
             .to_string();
 
-        Ok(Self::new(device_name, device_udid))
+        let version_value = lockdown
+            .get_value(Some("ProductVersion"), None)
+            .await
+            .context("Failed to get device version")?
+            .as_string()
+            .ok_or_else(|| report!("Device version is not a string"))?
+            .to_string();
+
+        Ok(Self::new(device_name, device_udid, version_value))
     }
 }
