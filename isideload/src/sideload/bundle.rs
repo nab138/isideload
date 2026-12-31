@@ -45,22 +45,27 @@ impl Bundle {
             "Failed to parse Info.plist".to_string(),
         ))?;
 
-        let plug_ins_dir = bundle_path.join("PlugIns");
-        let app_extensions = if isideload_vfs::fs::metadata(&plug_ins_dir).is_ok() {
-            isideload_vfs::fs::read_dir(&plug_ins_dir)
-                .context(SideloadError::InvalidBundle(
-                    "Failed to read PlugIns directory".to_string(),
-                ))?
-                .filter_map(|entry| entry.ok())
-                .filter(|entry| {
-                    entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false)
-                        && isideload_vfs::fs::metadata(&entry.path().join("Info.plist")).is_ok()
-                })
-                .filter_map(|entry| Bundle::new(entry.path()).ok())
-                .collect()
-        } else {
-            Vec::new()
-        };
+        // Load app extensions. NSExtension-style extensions live in PlugIns, while
+        // ExtensionKit extensions (EXAppExtensionAttributes) live in Extensions.
+        let mut app_extensions = Vec::new();
+        for dir_name in ["PlugIns", "Extensions"] {
+            let extensions_dir = bundle_path.join(dir_name);
+            if isideload_vfs::fs::metadata(&extensions_dir).is_err() {
+                continue;
+            }
+            app_extensions.extend(
+                isideload_vfs::fs::read_dir(&extensions_dir)
+                    .context(SideloadError::InvalidBundle(format!(
+                        "Failed to read {dir_name} directory"
+                    )))?
+                    .filter_map(|entry| entry.ok())
+                    .filter(|entry| {
+                        entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false)
+                            && isideload_vfs::fs::metadata(entry.path().join("Info.plist")).is_ok()
+                    })
+                    .filter_map(|entry| Bundle::new(entry.path()).ok()),
+            );
+        }
 
         let frameworks_dir = bundle_path.join("Frameworks");
         let frameworks = if isideload_vfs::fs::metadata(&frameworks_dir).is_ok() {
@@ -110,6 +115,20 @@ impl Bundle {
     }
 
     pub fn set_bundle_identifier(&mut self, id: &str) {
+        let old_id = self.bundle_identifier().map(|s| s.to_string());
+        if let Some(Value::Array(bg_tasks)) =
+            self.app_info.get_mut("BGTaskSchedulerPermittedIdentifiers")
+        {
+            for task in bg_tasks.iter_mut() {
+                if let Value::String(task_id) = task
+                    && let Some(old_bundle_id) = &old_id
+                    && task_id.contains(old_bundle_id)
+                {
+                    *task_id = task_id.replace(old_bundle_id, id);
+                }
+            }
+        }
+
         self.app_info.insert(
             "CFBundleIdentifier".to_string(),
             Value::String(id.to_string()),
@@ -120,6 +139,13 @@ impl Bundle {
         self.app_info
             .get("CFBundleIdentifier")
             .and_then(|v| v.as_string())
+    }
+
+    pub fn executable(&self) -> Option<PathBuf> {
+        self.app_info
+            .get("CFBundleExecutable")
+            .and_then(|v| v.as_string())
+            .map(|name| self.bundle_dir.join(name))
     }
 
     pub fn bundle_name(&self) -> Option<&str> {
@@ -163,7 +189,7 @@ impl Bundle {
             .ok_or_else(|| report!("{} bundle is missing CFBundleIdentifier", kind))?
             .to_string();
 
-        if !(id.starts_with(main_app_bundle_id) && id.len() > main_app_bundle_id.len()) {
+        if !(id.strip_prefix(main_app_bundle_id).is_some_and(|suffix| suffix.starts_with('.') && suffix.len() > 1)) {
             bail!(SideloadError::InvalidBundle(format!(
                 "{} {} is not part of the main app bundle identifier: {}",
                 kind,
