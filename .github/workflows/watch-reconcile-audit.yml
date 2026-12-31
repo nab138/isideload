@@ -1,32 +1,37 @@
-name: Watch reconciliation audit
+name: Watch reconciliation and validation
 on:
   push:
     branches: ['staging/watch-pr22-reconcile-20261231']
+    paths: ['.github/workflows/watch-reconcile-audit.yml']
+  workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
-  audit:
+  reconcile:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-          persist-credentials: false
-      - name: Inspect upstream merge
+      - name: Merge upstream into staging
         shell: bash
         run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch https://github.com/nab138/isideload.git main
-          git config user.name "Reconciliation audit"
-          git config user.email "audit@example.invalid"
-          git merge --no-commit --no-ff FETCH_HEAD || true
-          git status --short
-          git diff --name-only --diff-filter=U
-          git diff --cc
-          mkdir -p /tmp/watch-audit
-          git diff --cc > /tmp/watch-audit/conflicts.diff
-          git status --short > /tmp/watch-audit/status.txt
-          git rev-parse FETCH_HEAD > /tmp/watch-audit/upstream.txt
-      - uses: actions/upload-artifact@v7
-        with:
-          name: watch-merge-conflicts
-          path: /tmp/watch-audit/
+          test "$(git rev-parse FETCH_HEAD)" = "1dd5bd2356afb55b33e80a6a80153d8fa13cbf37"
+          git merge --no-commit --no-ff FETCH_HEAD || test -f .git/MERGE_HEAD
+          for f in isideload/Cargo.toml isideload/src/sideload/{application,bundle,sideloader,sign}.rs; do
+            git checkout HEAD -- "$f"
+          done
+          test -z "$(git diff --name-only --diff-filter=U)"
+          if test -f .git/MERGE_HEAD; then
+            git commit -m "Merge upstream main with reconciled Watch support"
+          fi
+          git push origin HEAD:staging/watch-pr22-reconcile-20261231
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check and test
+        run: |
+          cargo check --workspace --all-features
+          cargo test --workspace --all-features
