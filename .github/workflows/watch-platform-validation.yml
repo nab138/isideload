@@ -1,0 +1,26 @@
+name: Watch platform validation
+on:
+  push:
+    branches: ['staging/watch-pr22-reconcile-20261231']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Windows dependencies
+        if: runner.os == 'Windows'
+        run: choco install strawberryperl make --no-progress
+      - name: Check workspace
+        run: cargo check --workspace --all-features
+      - name: Test workspace
+        run: cargo test --workspace --all-features
