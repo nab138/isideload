@@ -3,6 +3,7 @@ use crate::{
         app_groups::AppGroupsApi,
         app_ids::AppIdsApi,
         developer_session::DeveloperSession,
+        device_type::DeveloperDeviceType,
         devices::DevicesApi,
         teams::{DeveloperTeam, TeamsApi},
         v1::capabilities::CapabilitiesApi,
@@ -12,6 +13,7 @@ use crate::{
         application::{Application, SpecialApp},
         builder::{ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior},
         cert_identity::CertificateIdentity,
+        bundle::Bundle,
         entitlements::get_entitlements,
         sign,
     },
@@ -24,6 +26,8 @@ use crate::{
 
 use apple_codesign_quick::{BundleInputs, macho};
 use idevice::provider::IdeviceProvider;
+#[cfg(feature = "install")]
+use idevice::{IdeviceService, services::companion_proxy::CompanionProxy};
 use rootcause::{option_ext::OptionExt, prelude::*};
 use std::{collections::BTreeMap, path::PathBuf};
 use tracing::{info, warn};
@@ -109,6 +113,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
         let main_app_name = app.main_app_name()?;
         let main_app_id_str = format!("{}.{}", main_bundle_id, team.team_id);
         app.update_bundle_id(&main_bundle_id, &main_app_id_str)?;
+        let watch_bundle_ids = app.watch_bundle_ids();
 
         let extensions_behavior = self
             .extensions_behavior
@@ -148,6 +153,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
         let extensions = app.bundle.app_extensions();
 
         for app_id in app_ids.iter_mut() {
+            if watch_bundle_ids.contains(&app_id.identifier) { continue; }
             // TODO: Parse groups from entitlements and add them properly.
             // TODO: The app group entitlement is being enabled twice right now if it is specified in the macho
             // TODO: This works and I have more important things to do right now so I will come back to it later
@@ -202,68 +208,28 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             .await?;
 
         let mut provisioning_profiles: BTreeMap<PathBuf, BundleInputs> = BTreeMap::new();
-        let extensions = app.bundle.app_extensions();
-
-        match extensions_behavior {
-            ExtensionsBehavior::ReuseMain => {
-                // For each extension bundle id, push the main provisioning profile and entitlements to the provisioning_profiles vector
-                let main_entitlements =
-                    get_entitlements(&team.team_id, &app.bundle, &main_provisioning_profile)?;
-                for ext in extensions {
-                    provisioning_profiles.insert(
-                        ext.bundle_dir
-                            .strip_prefix(&app.bundle.bundle_dir)?
-                            .to_path_buf(),
-                        BundleInputs {
-                            entitlements: main_entitlements.clone(),
-                            profile: Some(
-                                main_provisioning_profile.encoded_profile.as_ref().to_vec(),
-                            ),
-                        },
-                    );
-                }
-                provisioning_profiles.insert(
-                    PathBuf::new(),
-                    BundleInputs {
-                        entitlements: main_entitlements,
-                        profile: Some(main_provisioning_profile.encoded_profile.as_ref().to_vec()),
-                    },
-                );
-            }
-            ExtensionsBehavior::RegisterAll => {
-                for id in app_ids.into_iter() {
-                    let bundle_id = id.identifier.clone();
-
-                    let (profile, ext) = if id.identifier == main_app_id.identifier {
-                        (&main_provisioning_profile, &app.bundle)
-                    } else {
-                        (
-                            &self
-                                .dev_session
-                                .download_team_provisioning_profile(&team, &id, None)
-                                .await
-                                .context(format!(
-                                    "Failed to download provisioning profile for {}",
-                                    bundle_id
-                                ))?,
-                            extensions
-                                .iter()
-                                .find(|b| b.bundle_identifier() == Some(&bundle_id))
-                                .ok_or_report()?,
-                        )
-                    };
-
-                    provisioning_profiles.insert(
-                        ext.bundle_dir
-                            .strip_prefix(&app.bundle.bundle_dir)?
-                            .to_path_buf(),
-                        BundleInputs {
-                            entitlements: get_entitlements(&team.team_id, ext, profile)?,
-                            profile: Some(profile.encoded_profile.as_ref().to_vec()),
-                        },
-                    );
-                }
-            }
+        let bundles = app.bundle.collect_app_id_bundles();
+        for bundle in bundles {
+            let bundle_id = bundle.bundle_identifier().ok_or_report()?;
+            let is_watch = watch_bundle_ids.contains(bundle_id);
+            let reuse_main = !is_watch && matches!(extensions_behavior, ExtensionsBehavior::ReuseMain);
+            let profile = if bundle_id == main_app_id.identifier || reuse_main {
+                main_provisioning_profile.clone()
+            } else {
+                let id = app_ids.iter().find(|id| id.identifier == bundle_id).ok_or_report()?;
+                self.dev_session.download_team_provisioning_profile(
+                    &team, id, if is_watch { Some(DeveloperDeviceType::Watchos) } else { None }
+                ).await.context(format!("Failed to download provisioning profile for {}", bundle_id))?
+            };
+            let entitlements = if reuse_main {
+                get_entitlements(&team.team_id, &app.bundle, &profile)?
+            } else {
+                get_entitlements(&team.team_id, bundle, &profile)?
+            };
+            provisioning_profiles.insert(
+                bundle.bundle_dir.strip_prefix(&app.bundle.bundle_dir)?.to_path_buf(),
+                BundleInputs { entitlements, profile: Some(profile.encoded_profile.as_ref().to_vec()) },
+            );
         }
 
         if let Some(callback) = &progress_callback {
@@ -272,18 +238,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
 
         info!("Acquired provisioning profile");
 
-        app.bundle.write_info()?;
-        for ext in app.bundle.app_extensions_mut() {
-            ext.write_info()?;
-        }
-        for ext in app.bundle.frameworks_mut() {
-            ext.write_info()?;
-        }
-
-        // isideload_vfs::fs::write(
-        //     app.bundle.bundle_dir.join("embedded.mobileprovision"),
-        //     provisioning_profile.encoded_profile.as_ref(),
-        // )?;
+        app.bundle.write_info_recursive()?;
 
         if let Some(callback) = &progress_callback {
             callback(0.3).await;
@@ -327,6 +282,42 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             .ensure_device_registered(&team, &device_info.name, &device_info.udid, None)
             .await?;
 
+        let app = Application::new(app_path.clone())?;
+        let has_watch = !app.bundle.watch_apps().is_empty();
+        let app_path = app.bundle.bundle_dir.clone();
+        if has_watch {
+        let mut provisioning_companion_proxy = CompanionProxy::connect(device_provider)
+            .await
+            .context("Failed to connect to Apple Watch companion proxy")?;
+
+        let paired_watches = provisioning_companion_proxy
+            .get_device_registry()
+            .await
+            .context("Failed to list paired Apple Watch devices")?;
+
+        for watch_udid in paired_watches {
+            let watch_name = provisioning_companion_proxy
+                .get_value(&watch_udid, "DeviceName")
+                .await
+                .ok()
+                .and_then(|value| value.as_string().map(str::to_string))
+                .unwrap_or_else(|| "Apple Watch".to_string());
+
+            self.dev_session
+                .ensure_device_registered(
+                    &team,
+                    &watch_name,
+                    &watch_udid,
+                    Some(DeveloperDeviceType::Watchos),
+                )
+                .await
+                .context("Failed to register paired Apple Watch as a development device")?;
+        }
+
+        drop(provisioning_companion_proxy);
+
+        }
+
         let (signed_app_path, special_app) = self
             .sign_app(
                 app_path,
@@ -349,6 +340,23 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
         })
         .await
         .context("Failed to install app on device")?;
+
+        let signed_bundle = Bundle::new(signed_app_path.clone())?;
+        let watch_apps = signed_bundle.watch_apps().to_vec();
+
+        if !watch_apps.is_empty() {
+            info!("Installing Apple Watch companion app...");
+            crate::sideload::watch_install::install_watch_apps(
+                device_provider,
+                &watch_apps,
+                &self.machine_name,
+                |progress| {
+                    info!("Installing Apple Watch app: {}%", progress);
+                },
+            )
+            .await
+            .context("Failed to install Apple Watch companion app")?;
+        }
 
         if self.delete_app_after_install
             && let Err(e) = isideload_vfs::fs::remove_dir_all(signed_app_path)
